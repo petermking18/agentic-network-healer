@@ -1,0 +1,26 @@
+{
+    "name": "Agentic Network Healer (dev)",
+    "build": {
+        "dockerfile": "Dockerfile"
+    },
+    "runArgs": [
+        "--name", "agentic-network-healer-dev"
+    ],
+    "postCreateCommand": "python -m pip install --upgrade pip && python -m pip install -r requirements.txt",
+    "remoteEnv": {
+        "VIRTUAL_ENV": "/opt/venv",
+        "PATH": "/opt/venv/bin:${containerEnv:PATH}"
+    },
+    "customizations": {
+        "vscode": {
+            "settings": {
+                "python.defaultInterpreterPath": "/opt/venv/bin/python"
+            },
+            "extensions": [
+                "ms-python.python",
+                "ms-python.vscode-pylance",
+                "srl-labs.vscode-containerlab"
+            ]
+        }
+    }
+}
