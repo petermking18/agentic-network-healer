@@ -1,5 +1,5 @@
 R1:
-  hostname: clab-hw5-R1
+  hostname: clab-network-R1
   groups: [ eos, routers, edge ]
   data:
     role: router
@@ -11,7 +11,7 @@ R1:
       eth3: { ip: 10.0.14.1/30, network: 10.0.14.0/30 }
 
 R2:
-  hostname: clab-hw5-R2
+  hostname: clab-network-R2
   groups: [ srlinux, routers ]
   data:
     role: router
@@ -22,7 +22,7 @@ R2:
       eth3: { ip: 10.0.12.2/30, network: 10.0.12.0/30 }
 
 R3:
-  hostname: clab-hw5-R3
+  hostname: clab-network-R3
   groups: [ eos, routers, edge ]
   data:
     role: router
@@ -34,7 +34,7 @@ R3:
       eth3: { ip: 10.0.34.2/30, network: 10.0.34.0/30 }
 
 R4:
-  hostname: clab-hw5-R4
+  hostname: clab-network-R4
   groups: [ srlinux, routers ]
   data:
     role: router
@@ -45,7 +45,7 @@ R4:
       eth3: { ip: 10.0.14.2/30, network: 10.0.14.0/30 }
 
 SW1:
-  hostname: clab-hw5-SW1
+  hostname: clab-network-SW1
   groups: [ eos, switches ]
   data:
     role: switch
@@ -55,7 +55,7 @@ SW1:
       eth3: { vlan: 10 }
 
 SW3:
-  hostname: clab-hw5-SW3
+  hostname: clab-network-SW3
   groups: [ eos, switches ]
   data:
     role: switch

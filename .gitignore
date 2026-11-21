@@ -1,4 +1,7 @@
 .DS_Store
+
 images/*
 planning/*
+network/clab-network/*
+
 *.tar*

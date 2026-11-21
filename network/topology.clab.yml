@@ -26,7 +26,7 @@ topology:
       startup-config: configs/sw3.cfg
     h1a:
       kind: linux
-      image: wbitt/network-multitool:latest
+      image: wbitt/network-multitool:3.22
       exec:
       - apk add --no-cache openssh sudo
       - adduser -D admin
@@ -41,7 +41,7 @@ topology:
       - ip route replace default via 10.0.11.1 dev eth1
     h1b:
       kind: linux
-      image: wbitt/network-multitool:latest
+      image: wbitt/network-multitool:3.22
       exec:
       - apk add --no-cache openssh sudo
       - adduser -D admin
@@ -56,7 +56,7 @@ topology:
       - ip route replace default via 10.0.11.1 dev eth1
     h3a:
       kind: linux
-      image: wbitt/network-multitool:latest
+      image: wbitt/network-multitool:3.22
       exec:
       - apk add --no-cache openssh sudo
       - adduser -D admin
@@ -71,7 +71,7 @@ topology:
       - ip route replace default via 10.0.33.1 dev eth1
     h3b:
       kind: linux
-      image: wbitt/network-multitool:latest
+      image: wbitt/network-multitool:3.22
       exec:
       - apk add --no-cache openssh sudo
       - adduser -D admin
