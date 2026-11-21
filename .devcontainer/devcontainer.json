@@ -1,11 +1,11 @@
 {
-    "name": "Agentic Network Healer (dev)",
+    "name": "Agentic Network Healer",
     "build": {
         "dockerfile": "Dockerfile"
     },
     "runArgs": [
         "--name",
-        "agentic-network-healer-dev"
+        "agentic-network-healer"
     ],
     "postCreateCommand": "bash .devcontainer/post-create.sh",
     "remoteEnv": {
