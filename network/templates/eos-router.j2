@@ -1,0 +1,26 @@
+lldp run
+{% for name, interface in host.data.interfaces.items() %}
+{% if interface.vlan is defined %}interface Vlan{{ interface.vlan }}
+ ip address {{ interface.ip }}
+ no shutdown
+exit
+interface Ethernet{{ name[3:] }}
+ switchport mode access
+ switchport access vlan {{ interface.vlan }}
+ no shutdown
+exit
+{% else %}interface Ethernet{{ name[3:] }}
+ no switchport
+ ip address {{ interface.ip }}
+ ip ospf network point-to-point
+ no shutdown
+exit
+{% endif %}
+{% endfor %}
+ip routing
+router ospf 1
+ router-id {{ host.data.router_id }}
+{% for name, interface in host.data.interfaces.items() %}
+ network {{ interface.network }} area {{ host.data.ospf_area }}
+{% endfor %}
+exit

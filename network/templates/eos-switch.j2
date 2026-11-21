@@ -1,0 +1,11 @@
+lldp run
+vlan 10
+ name VLAN10
+exit
+{% for name, interface in host.data.interfaces.items() %}
+interface Ethernet{{ name[3:] }}
+ switchport mode access
+ switchport access vlan {{ interface.vlan }}
+ no shutdown
+exit
+{% endfor %}

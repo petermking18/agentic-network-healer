@@ -1,0 +1,32 @@
+eos:
+  platform: eos
+  username: admin
+  password: admin
+  connection_options:
+    netmiko:
+      extras:
+        device_type: arista_eos
+        secret: admin
+    napalm:
+      extras:
+        optional_args:
+          enable_password: admin
+          transport: https
+          verify: false
+
+srlinux:
+  platform: srlinux
+  username: admin
+  password: NokiaSrl1!
+  connection_options:
+    netmiko:
+      extras:
+        device_type: nokia_srl
+    napalm:
+      extras:
+        optional_args:
+          skip_verify: true
+
+routers: {}
+switches: {}
+edge: {}

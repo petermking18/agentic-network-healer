@@ -1,0 +1,65 @@
+R1:
+  hostname: clab-hw5-R1
+  groups: [ eos, routers, edge ]
+  data:
+    role: router
+    router_id: 1.1.1.1
+    ospf_area: 0.0.0.0
+    interfaces:
+      eth1: { ip: 10.0.11.1/24, vlan: 10, network: 10.0.11.0/24 }
+      eth2: { ip: 10.0.12.1/30, network: 10.0.12.0/30 }
+      eth3: { ip: 10.0.14.1/30, network: 10.0.14.0/30 }
+
+R2:
+  hostname: clab-hw5-R2
+  groups: [ srlinux, routers ]
+  data:
+    role: router
+    router_id: 2.2.2.2
+    ospf_area: 0.0.0.0
+    interfaces:
+      eth2: { ip: 10.0.23.1/30, network: 10.0.23.0/30 }
+      eth3: { ip: 10.0.12.2/30, network: 10.0.12.0/30 }
+
+R3:
+  hostname: clab-hw5-R3
+  groups: [ eos, routers, edge ]
+  data:
+    role: router
+    router_id: 3.3.3.3
+    ospf_area: 0.0.0.0
+    interfaces:
+      eth1: { ip: 10.0.33.1/24, vlan: 10, network: 10.0.33.0/24 }
+      eth2: { ip: 10.0.23.2/30, network: 10.0.23.0/30 }
+      eth3: { ip: 10.0.34.2/30, network: 10.0.34.0/30 }
+
+R4:
+  hostname: clab-hw5-R4
+  groups: [ srlinux, routers ]
+  data:
+    role: router
+    router_id: 4.4.4.4
+    ospf_area: 0.0.0.0
+    interfaces:
+      eth2: { ip: 10.0.34.1/30, network: 10.0.34.0/30 }
+      eth3: { ip: 10.0.14.2/30, network: 10.0.14.0/30 }
+
+SW1:
+  hostname: clab-hw5-SW1
+  groups: [ eos, switches ]
+  data:
+    role: switch
+    interfaces:
+      eth1: { vlan: 10 }
+      eth2: { vlan: 10 }
+      eth3: { vlan: 10 }
+
+SW3:
+  hostname: clab-hw5-SW3
+  groups: [ eos, switches ]
+  data:
+    role: switch
+    interfaces:
+      eth2: { vlan: 10 }
+      eth3: { vlan: 10 }
+      eth10: { vlan: 10 }
