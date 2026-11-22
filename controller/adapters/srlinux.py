@@ -1,0 +1,67 @@
+import re
+
+from nornir.core.task import Result, Task
+
+from controller.adapters.base import DeviceAdapter
+from controller.transports.netmiko import NetmikoSession
+
+
+def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
+    running = running_config.lower()
+    missing: list[str] = []
+
+    for line in rendered.splitlines():
+        normalized = " ".join(line.strip().lower().split())
+        if not normalized.startswith("set /"):
+            continue
+
+        if " ipv4 address " in normalized:
+            address = normalized.rsplit("address ", 1)[-1]
+            if address not in running:
+                missing.append(normalized)
+        elif " metric " in normalized:
+            metric = normalized.rsplit("metric ", 1)[-1]
+            if not re.search(rf"\bmetric\s+{re.escape(metric)}(?:\b|$)", running):
+                missing.append(normalized)
+        elif " router-id " in normalized:
+            router_id = normalized.rsplit("router-id ", 1)[-1]
+            if f"router-id {router_id}" not in running:
+                missing.append(normalized)
+
+    return missing
+
+
+class SRLinuxAdapter(DeviceAdapter):
+    def check_config_diff(self, task: Task, rendered: str) -> Result:
+        try:
+            deployment = task.host.get("deployment")
+            with NetmikoSession(task) as session:
+                running_config = session.send_commands([
+                    "environment cli-engine type advanced",
+                    "info from running",
+                ], deployment.get("read_timeout", 15))
+            missing = srl_missing_lines(rendered, running_config)
+            diff = "\n".join(f"- {line}" for line in missing)
+            return Result(host=task.host, result=diff, changed=bool(diff))
+        except Exception as error:
+            return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+    def restore_desired_config(self, task: Task, rendered: str) -> Result:
+        config_commands = [line for line in rendered.splitlines() if line.strip()]
+
+        try:
+            deployment = task.host.get("deployment")
+            with NetmikoSession(task) as session:
+                output = session.send_commands([
+                    *deployment["enter_commands"],
+                    *config_commands,
+                    "commit now",
+                ], deployment.get("read_timeout", 15))
+        except Exception as error:
+            return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+        error_patterns = task.host.get("deployment", {}).get("error_patterns", [])
+        if any(pattern in output.lower() for pattern in error_patterns):
+            return Result(host=task.host, result=output, failed=True)
+
+        return Result(host=task.host, result=output, changed=True)

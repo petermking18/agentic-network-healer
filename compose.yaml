@@ -1,0 +1,9 @@
+services:
+  controller:
+    build:
+      context: ./controller
+      dockerfile: Dockerfile
+    network_mode: host
+    volumes:
+      - ./network:/app/network:ro
+    command: ["--devices", "R1", "R2", "R3", "R4"]

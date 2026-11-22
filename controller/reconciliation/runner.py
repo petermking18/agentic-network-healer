@@ -1,0 +1,96 @@
+from dataclasses import dataclass
+import time
+
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from nornir.core.task import Result, Task
+
+from controller.adapters import get_adapter
+from controller.nornir import NETWORK_DIR
+
+
+TEMPLATES_DIR = NETWORK_DIR / "templates"
+
+
+@dataclass(frozen=True)
+class ReconciliationResult:
+    device: str
+    drift: str
+    restored: bool
+    output: str
+
+
+def render_desired(task: Task) -> Result:
+    template_prefix = task.host.get("template_prefix")
+    template_name = f"{template_prefix}-{task.host.data['role']}.j2"
+    environment = Environment(
+        loader=FileSystemLoader(str(TEMPLATES_DIR)),
+        undefined=StrictUndefined,
+        keep_trailing_newline=True,
+    )
+    rendered = environment.get_template(template_name).render(host=task.host)
+    return Result(host=task.host, result=rendered, changed=False)
+
+
+def check_config_diff(task: Task) -> Result:
+    rendered = str(render_desired(task).result)
+
+    try:
+        adapter = get_adapter(task.host.platform)
+        return adapter.check_config_diff(task, rendered)
+    except Exception as error:
+        return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+
+def restore_desired_config(task: Task) -> Result:
+    rendered = str(render_desired(task).result)
+
+    try:
+        adapter = get_adapter(task.host.platform)
+        return adapter.restore_desired_config(task, rendered)
+    except Exception as error:
+        return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+
+def _last_result(host_result) -> str:
+    return str(host_result[-1].result)
+
+
+def reconcile(
+    nr,
+    devices: list[str] | None = None,
+    apply: bool = False,
+    verify_attempts: int = 5,
+    verify_delay: float = 0.5,
+) -> list[ReconciliationResult]:
+    target = nr.filter(filter_func=lambda host: devices is None or host.name in devices)
+    checked = target.run(task=check_config_diff)
+
+    results: list[ReconciliationResult] = []
+    for host_name, host_result in checked.items():
+        initial_output = _last_result(host_result)
+        diff = "" if host_result.failed else initial_output
+        restored = False
+
+        if apply and diff:
+            restored_result = target.filter(name=host_name).run(task=restore_desired_config)
+            host_restored = restored_result[host_name]
+            restored = not host_restored.failed
+
+            if restored:
+                for _ in range(verify_attempts):
+                    time.sleep(verify_delay)
+                    verify = target.filter(name=host_name).run(task=check_config_diff)
+                    verify_output = _last_result(verify[host_name])
+                    if not verify[host_name].failed and not verify_output:
+                        diff = ""
+                        break
+                    diff = verify_output
+
+        results.append(ReconciliationResult(
+            device=host_name,
+            drift=diff,
+            restored=restored,
+            output=initial_output,
+        ))
+
+    return results

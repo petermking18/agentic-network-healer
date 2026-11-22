@@ -4,3 +4,4 @@ nornir-netmiko
 nornir-utils
 jinja2
 netmiko
+pytest

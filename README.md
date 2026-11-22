@@ -2,10 +2,42 @@
 
 ## Setup
 
-### Download network device images
+The network device images used in the topology are:
 
-The network device images used in the network are:
+1. `Arista cEOS:4.32.0F`: Download from the [Arista website](https://www.arista.com/en/support/software-download) and place the `.tar.xz` file in `images/`.
+2. `WBITT network multitool v3.22`: Downloaded automatically by the dev container.
+3. `Nokia SR Linux`: Downloaded automatically by the dev container.
 
-1. `Arista cEOS:4.32.0F`: Can be downloaded from the [Arista website](https://www.arista.com/en/support/software-download). Make sure to place the downloaded `.tar.xz` in the `images/` folder.
-2. `WBITT network multitool v3.22`: Will be automatically downloaded by the dev container
-3. `Nokia SR Linux`: Will be automatically downloaded by the dev container  
+## Run reconciliation
+
+Check all routers against the inventory and templates:
+
+```bash
+docker compose run --rm controller
+```
+
+Restore detected drift:
+
+```bash
+docker compose run --rm controller --apply
+```
+
+Limit reconciliation to selected devices:
+
+```bash
+docker compose run --rm controller --devices R1 R2
+```
+
+For local development outside Docker:
+
+```bash
+python -m controller --devices R1 R2 R3 R4
+```
+
+## Tests
+
+Run the unit test suite:
+
+```bash
+python -m pytest -q tests/unit
+```

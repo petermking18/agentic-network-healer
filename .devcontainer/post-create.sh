@@ -7,7 +7,7 @@ docker pull wbitt/network-multitool:3.22
 docker pull ghcr.io/nokia/srlinux:24.10
 
 # Install python deps
-python -m pip install --upgrade pip && python -m pip install -r requirements.txt
+python -m pip install --upgrade pip && python -m pip install -r controller/requirements.txt
 
 # Deploy network with cleanup just in case
 clab destroy --topo network/topology.clab.yml --cleanup 2>/dev/null || true
