@@ -13,6 +13,7 @@ exit
  no switchport
  ip address {{ interface.ip }}
  ip ospf network point-to-point
+ ip ospf cost {{ interface.ospf_cost }}
  no shutdown
 exit
 {% endif %}
