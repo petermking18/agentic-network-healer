@@ -1,6 +1,10 @@
 eos:
   platform: eos
   username: admin
+  data:
+    netmiko_config:
+      read_timeout: 30
+      error_pattern: '(?i)(parsing error|syntax error|invalid input|unknown command|unknown token|command failed|not found)'
   password: admin
   connection_options:
     netmiko:
@@ -17,6 +21,13 @@ eos:
 srlinux:
   platform: srlinux
   username: admin
+  data:
+    netmiko_config:
+      enable: false
+      enter_config_mode: true
+      cmd_verify: false
+      read_timeout: 120
+      error_pattern: '(?!)'
   password: NokiaSrl1!
   connection_options:
     netmiko:

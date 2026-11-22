@@ -3,5 +3,7 @@
 images/*
 planning/*
 network/clab-network/*
+logs/*
 
+*/__pycache__/*
 *.tar*

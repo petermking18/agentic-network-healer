@@ -12,3 +12,4 @@ python -m pip install --upgrade pip && python -m pip install -r requirements.txt
 # Deploy network with cleanup just in case
 clab destroy --topo network/topology.clab.yml --cleanup 2>/dev/null || true
 clab deploy --topo network/topology.clab.yml --reconfigure
+python .devcontainer/initial-deploy.py
