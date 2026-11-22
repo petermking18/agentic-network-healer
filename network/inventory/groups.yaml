@@ -2,6 +2,17 @@ eos:
   platform: eos
   username: admin
   data:
+    template_prefix: eos
+    deployment:
+      method: config_set
+      error_patterns:
+        - parsing error
+        - syntax error
+        - invalid input
+        - unknown command
+        - unknown token
+        - command failed
+        - not found
     netmiko_config:
       read_timeout: 30
       error_pattern: '(?i)(parsing error|syntax error|invalid input|unknown command|unknown token|command failed|not found)'
@@ -22,12 +33,25 @@ srlinux:
   platform: srlinux
   username: admin
   data:
+    template_prefix: srlinux
+    deployment:
+      method: command_sequence
+      enter_commands:
+        - environment cli-engine type advanced
+        - enter candidate private
+      read_timeout: 15
+      retries: 3
+      retry_delay: 2
+      error_patterns:
+        - applications have failed
+        - commit failed
+        - parsing error
+        - unknown token
+        - invalid input
     netmiko_config:
       enable: false
-      enter_config_mode: false
       cmd_verify: false
       read_timeout: 120
-      error_pattern: '(?!)'
   password: NokiaSrl1!
   connection_options:
     netmiko:

@@ -5,7 +5,8 @@ import time
 from pathlib import Path
 
 from nornir import InitNornir
-from nornir.core.task import MultiResult, Task
+from nornir.core.task import MultiResult, Result, Task
+from nornir.core.exceptions import ConnectionNotOpen
 from nornir_jinja2.plugins.tasks import template_file
 from nornir_netmiko.tasks import netmiko_send_config
 from nornir_utils.plugins.functions import print_result
@@ -17,8 +18,48 @@ TEMPLATES_DIR = NETWORK_DIR / "templates"
 NORNIR_LOG = REPO_ROOT / "logs" / "nornir.log"
 
 
+def send_command_sequence(
+    task: Task,
+    commands: list[str],
+    error_patterns: list[str],
+    read_timeout: int,
+    retries: int,
+    retry_delay: int,
+) -> Result:
+    last_error = None
+    for attempt in range(retries + 1):
+        try:
+            net_connect = task.host.get_connection("netmiko", task.nornir.config)
+            output = []
+            for command in commands:
+                output.append(
+                    net_connect.send_command_timing(
+                        command,
+                        cmd_verify=False,
+                        read_timeout=read_timeout,
+                    )
+                )
+            result = "\n".join(output)
+            last_error = None
+            if not any(pattern in result.lower() for pattern in error_patterns):
+                return Result(host=task.host, result=result, changed=True)
+        except Exception as error:
+            last_error = error
+            result = str(error)
+        try:
+            task.host.close_connection("netmiko")
+        except ConnectionNotOpen:
+            pass
+        if attempt < retries:
+            time.sleep(retry_delay)
+    if last_error is not None:
+        raise last_error
+    return Result(host=task.host, result=result, changed=True)
+
+
 def configure_device(task: Task) -> MultiResult:
-    template_name = f"{task.host.platform}-{task.host.data['role']}.j2"
+    deployment = task.host.get("deployment")
+    template_name = f"{task.host.get('template_prefix')}-{task.host.data['role']}.j2"
     rendered = task.run(
         task=template_file,
         template=template_name,
@@ -26,17 +67,30 @@ def configure_device(task: Task) -> MultiResult:
     )
 
     config_commands = rendered.result.splitlines()
-    pushed = task.run(
-        task=netmiko_send_config,
-        config_commands=config_commands,
-        **task.host.get("netmiko_config"),
-    )
+    if deployment["method"] == "command_sequence":
+        pushed = task.run(
+            task=send_command_sequence,
+            commands=[
+                *deployment.get("enter_commands", []),
+                *config_commands,
+            ],
+            error_patterns=deployment.get("error_patterns", []),
+            read_timeout=deployment.get("read_timeout", 120),
+            retries=deployment.get("retries", 0),
+            retry_delay=deployment.get("retry_delay", 1),
+        )
+    elif deployment["method"] == "config_set":
+        pushed = task.run(
+            task=netmiko_send_config,
+            config_commands=config_commands,
+            **task.host.get("netmiko_config"),
+        )
+    else:
+        raise ValueError(f"Unsupported deployment method: {deployment['method']}")
 
-    if task.host.platform == "srlinux" and any(
-        message in str(pushed.result)
-        for message in ("Applications have failed", "Commit failed")
-    ):
-        raise RuntimeError(f"srlinux commit failed on {task.host.name}")
+    output = str(pushed.result).lower()
+    if any(message in output for message in deployment.get("error_patterns", [])):
+        raise RuntimeError(f"Configuration failed on {task.host.name}")
     
     return pushed
 
