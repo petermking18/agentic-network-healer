@@ -24,7 +24,7 @@ srlinux:
   data:
     netmiko_config:
       enable: false
-      enter_config_mode: true
+      enter_config_mode: false
       cmd_verify: false
       read_timeout: 120
       error_pattern: '(?!)'
