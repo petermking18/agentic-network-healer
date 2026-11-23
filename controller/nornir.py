@@ -8,6 +8,7 @@ NETWORK_DIR = REPO_ROOT / "network"
 
 
 def create_nornir(workers: int = 10):
+    """Create a Nornir instance from the network inventory."""
     return InitNornir(
         config_file=str(NETWORK_DIR / "config.yaml"),
         inventory={

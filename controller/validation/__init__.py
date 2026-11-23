@@ -1,0 +1,1 @@
+"""Deterministic runtime validation for controller operations."""

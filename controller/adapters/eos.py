@@ -5,6 +5,7 @@ from controller.transports.netmiko import NetmikoSession
 
 
 def interface_blocks(config: str) -> dict[str, set[str]]:
+    """Group EOS configuration lines by interface."""
     blocks: dict[str, set[str]] = {}
     current: str | None = None
 
@@ -22,6 +23,7 @@ def interface_blocks(config: str) -> dict[str, set[str]]:
 
 
 def eos_missing_lines(rendered: str, running_config: str) -> list[str]:
+    """Find desired EOS lines missing from running configuration."""
     ignored = {"lldp run", "ip routing", "exit", "switchport mode access", "no shutdown"}
     desired_interface_blocks = interface_blocks(rendered)
     running_interface_blocks = interface_blocks(running_config)
@@ -52,7 +54,10 @@ def eos_missing_lines(rendered: str, running_config: str) -> list[str]:
 
 
 class EOSAdapter(DeviceAdapter):
+    """Execute reconciliation commands on Arista EOS devices."""
+
     def check_config_diff(self, task: Task, rendered: str) -> Result:
+        """Compare rendered configuration with EOS running state."""
         try:
             with NetmikoSession(task) as session:
                 running_config = session.send_commands(["enable", "show running-config"])
@@ -63,6 +68,7 @@ class EOSAdapter(DeviceAdapter):
             return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
 
     def restore_desired_config(self, task: Task, rendered: str) -> Result:
+        """Apply rendered configuration commands to EOS."""
         config_commands = [line for line in rendered.splitlines() if line.strip()]
 
         try:
@@ -71,6 +77,27 @@ class EOSAdapter(DeviceAdapter):
                     "enable",
                     "configure terminal",
                     *config_commands,
+                    "end",
+                ])
+        except Exception as error:
+            return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+        error_patterns = task.host.get("deployment", {}).get("error_patterns", [])
+        if any(pattern in output.lower() for pattern in error_patterns):
+            return Result(host=task.host, result=output, failed=True)
+
+        return Result(host=task.host, result=output, changed=True)
+
+    def set_ospf_interface_cost(self, task: Task, interface: str, cost: int) -> Result:
+        """Set an EOS interface OSPF cost."""
+        try:
+            physical_interface = f"Ethernet{interface[3:]}"
+            with NetmikoSession(task) as session:
+                output = session.send_commands([
+                    "enable",
+                    "configure terminal",
+                    f"interface {physical_interface}",
+                    f"ip ospf cost {cost}",
                     "end",
                 ])
         except Exception as error:

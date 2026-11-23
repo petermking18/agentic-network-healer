@@ -41,3 +41,11 @@ Run the unit test suite:
 ```bash
 python -m pytest -q tests/unit
 ```
+
+Run the live integration tests:
+
+```bash
+RUN_LIVE_INTEGRATION=1 python -m pytest -q tests/integration
+```
+
+NOTE: `RUN_LIVE_INTEGRATION=1` expects the network to be running.

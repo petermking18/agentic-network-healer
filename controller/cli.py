@@ -7,6 +7,7 @@ from .reconciliation import reconcile
 
 
 def build_parser() -> argparse.ArgumentParser:
+    """Build the reconciliation command-line parser."""
     parser = argparse.ArgumentParser(
         description="Reconcile network devices against rendered inventory templates."
     )
@@ -20,6 +21,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    """Run reconciliation from command-line arguments."""
     args = build_parser().parse_args()
     nr = create_nornir(args.workers)
     nr.config.runner.options["num_workers"] = args.workers

@@ -1,9 +1,14 @@
+from typing import cast
+
 from controller.adapters.eos import eos_missing_lines
+from controller.adapters.eos import EOSAdapter
 from controller.adapters import get_adapter
 from controller.adapters.base import DeviceAdapter
-from controller.adapters.srlinux import srl_missing_lines
+from controller.adapters.srlinux import SRLinuxAdapter, srl_missing_lines
+from controller.validation.ospf import validate_ospf_cost
 
 import pytest
+from nornir.core.task import Task
 
 
 def test_adapter_registry_rejects_unknown_platform():
@@ -27,6 +32,80 @@ def test_incomplete_adapter_declares_abstract_methods():
 
     assert "check_config_diff" in IncompleteAdapter.__abstractmethods__
     assert "restore_desired_config" in IncompleteAdapter.__abstractmethods__
+    assert "set_ospf_interface_cost" in IncompleteAdapter.__abstractmethods__
+
+
+class FakeHost:
+    data = {
+        "ospf_area": "0.0.0.0",
+        "interfaces": {"eth2": {"ospf_cost": 10}},
+        "deployment": {"enter_commands": ["enter candidate private"]},
+    }
+
+    def get(self, key, default=None):
+        return self.data.get(key, default)
+
+
+class FakeTask:
+    host = FakeHost()
+
+
+def test_eos_set_ospf_interface_cost(monkeypatch):
+    commands = []
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def send_commands(self, command_list, read_timeout=30):
+            commands.extend(command_list)
+            return ""
+
+    monkeypatch.setattr("controller.adapters.eos.NetmikoSession", lambda task: FakeSession())
+    result = EOSAdapter().set_ospf_interface_cost(cast(Task, FakeTask()), "eth2", 1000)
+
+    assert result.changed is True
+    assert commands == [
+        "enable",
+        "configure terminal",
+        "interface Ethernet2",
+        "ip ospf cost 1000",
+        "end",
+    ]
+
+
+def test_srlinux_set_ospf_interface_cost(monkeypatch):
+    commands = []
+
+    class FakeSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def send_commands(self, command_list, read_timeout=30):
+            commands.extend(command_list)
+            return ""
+
+    monkeypatch.setattr("controller.adapters.srlinux.NetmikoSession", lambda task: FakeSession())
+    result = SRLinuxAdapter().set_ospf_interface_cost(cast(Task, FakeTask()), "eth2", 1000)
+
+    assert result.changed is True
+    assert commands == [
+        "enter candidate private",
+        "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/2.0 metric 1000",
+        "commit now",
+    ]
+
+
+@pytest.mark.parametrize("interface,cost", [("eth1", 1000), ("eth2", 0), ("eth2", 65536)])
+def test_validate_ospf_cost_rejects_unsafe_values(interface, cost):
+    with pytest.raises(ValueError):
+        validate_ospf_cost(cast(Task, FakeTask()), interface, cost)
 
 
 def test_eos_missing_lines_finds_missing_cost():

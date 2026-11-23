@@ -7,6 +7,7 @@ from controller.transports.netmiko import NetmikoSession
 
 
 def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
+    """Find desired SR Linux commands missing from running configuration."""
     running = running_config.lower()
     missing: list[str] = []
 
@@ -32,7 +33,10 @@ def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
 
 
 class SRLinuxAdapter(DeviceAdapter):
+    """Execute reconciliation commands on Nokia SR Linux devices."""
+
     def check_config_diff(self, task: Task, rendered: str) -> Result:
+        """Compare rendered configuration with SR Linux running state."""
         try:
             deployment = task.host.get("deployment")
             with NetmikoSession(task) as session:
@@ -47,6 +51,7 @@ class SRLinuxAdapter(DeviceAdapter):
             return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
 
     def restore_desired_config(self, task: Task, rendered: str) -> Result:
+        """Apply rendered configuration commands to SR Linux."""
         config_commands = [line for line in rendered.splitlines() if line.strip()]
 
         try:
@@ -55,6 +60,27 @@ class SRLinuxAdapter(DeviceAdapter):
                 output = session.send_commands([
                     *deployment["enter_commands"],
                     *config_commands,
+                    "commit now",
+                ], deployment.get("read_timeout", 15))
+        except Exception as error:
+            return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+        error_patterns = task.host.get("deployment", {}).get("error_patterns", [])
+        if any(pattern in output.lower() for pattern in error_patterns):
+            return Result(host=task.host, result=output, failed=True)
+
+        return Result(host=task.host, result=output, changed=True)
+
+    def set_ospf_interface_cost(self, task: Task, interface: str, cost: int) -> Result:
+        """Set an SR Linux interface OSPF cost."""
+        try:
+            physical_interface = f"ethernet-1/{interface[3:]}.0"
+            deployment = task.host.get("deployment")
+            with NetmikoSession(task) as session:
+                output = session.send_commands([
+                    *deployment["enter_commands"],
+                    "set / network-instance default protocols ospf instance main "
+                    f"area {task.host.data['ospf_area']} interface {physical_interface} metric {cost}",
                     "commit now",
                 ], deployment.get("read_timeout", 15))
         except Exception as error:

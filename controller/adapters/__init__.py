@@ -10,6 +10,7 @@ _ADAPTERS: dict[str, DeviceAdapter] = {
 
 
 def get_adapter(platform: str | None) -> DeviceAdapter:
+    """Return the adapter registered for a network platform."""
     if platform is None:
         raise ValueError("Network platform is not configured")
 

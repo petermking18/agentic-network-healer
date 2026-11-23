@@ -6,6 +6,7 @@ from nornir.core.task import Result, Task
 
 from controller.adapters import get_adapter
 from controller.nornir import NETWORK_DIR
+from controller.validation.ospf import validate_ospf_cost
 
 
 TEMPLATES_DIR = NETWORK_DIR / "templates"
@@ -13,6 +14,8 @@ TEMPLATES_DIR = NETWORK_DIR / "templates"
 
 @dataclass(frozen=True)
 class ReconciliationResult:
+    """Record the outcome of reconciling one device."""
+
     device: str
     drift: str
     restored: bool
@@ -20,6 +23,7 @@ class ReconciliationResult:
 
 
 def render_desired(task: Task) -> Result:
+    """Render the desired configuration for a device."""
     template_prefix = task.host.get("template_prefix")
     template_name = f"{template_prefix}-{task.host.data['role']}.j2"
     environment = Environment(
@@ -32,6 +36,7 @@ def render_desired(task: Task) -> Result:
 
 
 def check_config_diff(task: Task) -> Result:
+    """Check one device for configuration drift."""
     rendered = str(render_desired(task).result)
 
     try:
@@ -42,6 +47,7 @@ def check_config_diff(task: Task) -> Result:
 
 
 def restore_desired_config(task: Task) -> Result:
+    """Restore one device to its rendered desired configuration."""
     rendered = str(render_desired(task).result)
 
     try:
@@ -51,7 +57,18 @@ def restore_desired_config(task: Task) -> Result:
         return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
 
 
+def set_ospf_interface_cost(task: Task, interface: str, cost: int) -> Result:
+    """Validate and set one interface OSPF cost."""
+    try:
+        validate_ospf_cost(task, interface, cost)
+        adapter = get_adapter(task.host.platform)
+        return adapter.set_ospf_interface_cost(task, interface, cost)
+    except Exception as error:
+        return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
+
+
 def _last_result(host_result) -> str:
+    """Return the latest result value from a Nornir host result."""
     return str(host_result[-1].result)
 
 
@@ -62,6 +79,7 @@ def reconcile(
     verify_attempts: int = 5,
     verify_delay: float = 0.5,
 ) -> list[ReconciliationResult]:
+    """Check selected devices and optionally restore detected drift."""
     target = nr.filter(filter_func=lambda host: devices is None or host.name in devices)
     checked = target.run(task=check_config_diff)
 
