@@ -8,6 +8,20 @@ The network device images used in the topology are:
 2. `WBITT network multitool v3.22`: Downloaded automatically by the dev container.
 3. `Nokia SR Linux`: Downloaded automatically by the dev container.
 
+## Run monitoring
+
+Run poll-based host and configuration monitoring without applying remediation:
+
+```bash
+docker compose run --rm controller --monitor --poll-interval 30
+```
+
+To probe a specific source-target pair, repeat `--probe-pair`:
+
+```bash
+docker compose run --rm controller --monitor --probe-pair h1a 10.0.33.31
+```
+
 ## Run reconciliation
 
 Check all routers against the inventory and templates:
@@ -28,13 +42,7 @@ Limit reconciliation to selected devices:
 docker compose run --rm controller --devices R1 R2
 ```
 
-For local development outside Docker:
-
-```bash
-python -m controller --devices R1 R2 R3 R4
-```
-
-## Tests
+## Run tests
 
 Run the unit test suite:
 

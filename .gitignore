@@ -5,6 +5,7 @@ planning/*
 network/clab-network/*
 logs/*
 
+AGENTS.md
 __pycache__/
 */__pycache__/
 *.py[cod]

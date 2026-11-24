@@ -1,0 +1,77 @@
+from dataclasses import dataclass
+from time import monotonic
+
+
+@dataclass(frozen=True)
+class HealthSignal:
+    """Normalize one polling or event health observation."""
+
+    source: str
+    device: str
+    interface: str | None = None
+    packet_loss_pct: float | None = None
+    rtt_ms: float | None = None
+    config_drift: str | None = None
+
+
+@dataclass(frozen=True)
+class GatekeeperDecision:
+    """Represent a gatekeeper action and its supporting reason."""
+
+    action: str
+    reason: str
+    signal: HealthSignal | None = None
+
+
+class Gatekeeper:
+    """Normalize poll/event signals and determine whether action should be taken."""
+
+    def __init__(
+        self,
+        packet_loss_threshold_pct: float = 5.0,
+        rtt_threshold_ms: float = 50.0,
+        cooldown_seconds: float = 300.0,
+        clock=monotonic,
+    ) -> None:
+        """Configure health thresholds, cooldown, and clock."""
+        if packet_loss_threshold_pct < 0:
+            raise ValueError("Packet loss threshold cannot be negative")
+        if rtt_threshold_ms < 0:
+            raise ValueError("RTT threshold cannot be negative")
+        if cooldown_seconds < 0:
+            raise ValueError("Cooldown cannot be negative")
+
+        self.packet_loss_threshold_pct = packet_loss_threshold_pct
+        self.rtt_threshold_ms = rtt_threshold_ms
+        self.cooldown_seconds = cooldown_seconds
+        self.clock = clock
+        self._last_alert: dict[tuple[str, str, str], float] = {}
+        self._active: set[tuple[str, str, str]] = set()
+
+    def evaluate(self, signal: HealthSignal) -> GatekeeperDecision:
+        """Evaluate a signal against thresholds and cooldown policy."""
+        key = (signal.source, signal.device, signal.interface or "*")
+
+        reasons: list[str] = []
+        if signal.packet_loss_pct is not None and signal.packet_loss_pct > self.packet_loss_threshold_pct:
+            reasons.append(f"packet loss {signal.packet_loss_pct:g}%")
+        if signal.rtt_ms is not None and signal.rtt_ms > self.rtt_threshold_ms:
+            reasons.append(f"RTT {signal.rtt_ms:g}ms")
+        if signal.config_drift:
+            reasons.append("configuration drift")
+
+        if not reasons:
+            was_active = key in self._active
+            self._active.discard(key)
+            if was_active:
+                return GatekeeperDecision("recovery", "Anomaly cleared", signal)
+            return GatekeeperDecision("none", "Within thresholds", signal)
+
+        self._active.add(key)
+        now = self.clock()
+        last_alert = self._last_alert.get(key)
+        if last_alert is not None and now - last_alert < self.cooldown_seconds:
+            return GatekeeperDecision("none", "Anomaly suppressed by cooldown", signal)
+
+        self._last_alert[key] = now
+        return GatekeeperDecision("invoke-agent", "; ".join(reasons), signal)
