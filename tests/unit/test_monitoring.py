@@ -68,8 +68,9 @@ def test_host_ping_probe_runs_ssh_command(monkeypatch):
     calls = {}
 
     class FakeConnection:
-        def send_command(self, command):
+        def send_command(self, command, read_timeout):
             calls["command"] = command
+            calls["read_timeout"] = read_timeout
             return "5 packets transmitted, 5 received, 0% packet loss\nrtt min/avg/max/mdev = 1/2/3/1 ms"
 
         def disconnect(self):
@@ -85,14 +86,15 @@ def test_host_ping_probe_runs_ssh_command(monkeypatch):
 
     assert calls["handler"]["host"] == "clab-network-h1a"
     assert calls["handler"]["username"] == "admin"
-    assert calls["command"] == "ping -c 5 -W 10 10.0.33.31"
+    assert calls["command"] == "ping -c 5 -W 2 10.0.33.31"
+    assert calls["read_timeout"] == 15
     assert calls["disconnected"] is True
     assert result.packet_loss_pct == 0
 
 
 def test_host_ping_probe_normalizes_list_output(monkeypatch):
     class FakeConnection:
-        def send_command(self, command):
+        def send_command(self, command, read_timeout):
             return [
                 "5 packets transmitted, 5 received, 0% packet loss",
                 "rtt min/avg/max/mdev = 1/2/3/1 ms",

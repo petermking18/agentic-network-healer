@@ -7,8 +7,11 @@ class HealthSignal:
     """Normalize one polling or event health observation."""
 
     source: str
+    """Signal origin, such as "probe" or "reconciliation"."""
     device: str
+    """Device identifier, such as "R1" or a host address."""
     interface: str | None = None
+    """Interface or probe target, such as "Ethernet1" or "10.0.0.2"."""
     packet_loss_pct: float | None = None
     rtt_ms: float | None = None
     config_drift: str | None = None
@@ -19,8 +22,11 @@ class GatekeeperDecision:
     """Represent a gatekeeper action and its supporting reason."""
 
     action: str
+    """Decision outcome, such as "none", "recovery", or "invoke-agent"."""
     reason: str
+    """Explanation, such as "Within thresholds" or an anomaly detail."""
     signal: HealthSignal | None = None
+    """Signal that produced the decision, or None if unavailable."""
 
 
 class Gatekeeper:
@@ -45,11 +51,17 @@ class Gatekeeper:
         self.rtt_threshold_ms = rtt_threshold_ms
         self.cooldown_seconds = cooldown_seconds
         self.clock = clock
+
         self._last_alert: dict[tuple[str, str, str], float] = {}
+        """Most recent alert time for each signal key."""
+
         self._active: set[tuple[str, str, str]] = set()
+        """Signal keys currently in an anomalous state."""
 
     def evaluate(self, signal: HealthSignal) -> GatekeeperDecision:
         """Evaluate a signal against thresholds and cooldown policy."""
+        
+        # Unique key for signal (source, device, )
         key = (signal.source, signal.device, signal.interface or "*")
 
         reasons: list[str] = []

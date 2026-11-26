@@ -1,6 +1,6 @@
 from time import sleep
 
-from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException
+from netmiko.exceptions import NetmikoAuthenticationException, NetmikoTimeoutException, ReadTimeout
 
 from controller.monitoring.gatekeeper import Gatekeeper, HealthSignal
 from controller.monitoring.probe import run_host_ping_probe
@@ -56,6 +56,7 @@ def run_monitor(
                     TimeoutError,
                     NetmikoAuthenticationException,
                     NetmikoTimeoutException,
+                    ReadTimeout,
                 ) as error:
                     probe_decision = gatekeeper.evaluate(HealthSignal(
                         source="probe",

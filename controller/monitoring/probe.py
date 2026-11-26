@@ -51,7 +51,11 @@ def run_host_ping_probe(
         password=password,
     )
     try:
-        command_output = connection.send_command(f"ping -c {count} -W 10 {target}")
+        ping_timeout = 2
+        command_output = connection.send_command(
+            f"ping -c {count} -W {ping_timeout} {target}",
+            read_timeout=count * ping_timeout + 5,
+        )
     finally:
         connection.disconnect()
 
