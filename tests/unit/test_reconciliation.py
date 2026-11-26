@@ -8,7 +8,7 @@ from controller.adapters import get_adapter
 from controller.adapters.base import DeviceAdapter
 from controller.adapters.srlinux import SRLinuxAdapter, srl_missing_lines
 from controller.validation.ospf import validate_ospf_cost
-from controller.reconciliation.runner import reconcile
+from controller.reconciliation.runner import check_config_diff, reconcile, restore_desired_config
 from controller.tools.drift import DriftRemediationTools
 
 import pytest
@@ -65,12 +65,15 @@ def test_reconcile_preserves_failed_check_as_error():
     class FakeTarget:
         """Return a failed configuration check for the test device."""
 
+        data = SimpleNamespace(recover_host=lambda host_name: None)
+
         def filter(self, **kwargs):
             """Return the same target for a single-device selection."""
             return self
 
-        def run(self, task):
+        def run(self, task, on_good=True, on_failed=False):
             """Return a Nornir-shaped failed result."""
+            assert on_failed is True
             return {"R1": FailedHostResult([SimpleNamespace(result="device timeout")])}
 
     class FakeNornir:
@@ -84,6 +87,79 @@ def test_reconcile_preserves_failed_check_as_error():
 
     assert result.drift == ""
     assert result.error == "device timeout"
+
+
+def test_reconcile_retries_and_recovers_previously_failed_host():
+    """Include a failed host in check, restore, and verification runs."""
+    class FakeHostResult(list):
+        """Represent the result of one fake Nornir host task."""
+
+        def __init__(self, output, failed=False):
+            """Store output and task failure state in Nornir-like form."""
+            super().__init__([SimpleNamespace(result=output)])
+            self.failed = failed
+
+    class FakeData:
+        """Track failed-host state shared across filtered Nornir instances."""
+
+        def __init__(self):
+            """Start with the test device marked as failed."""
+            self.failed_hosts = {"R2"}
+
+        def recover_host(self, host_name):
+            """Clear a host from Nornir's failed-host state."""
+            self.failed_hosts.discard(host_name)
+
+    class FakeTarget:
+        """Run fake check and restore tasks for the previously failed device."""
+
+        def __init__(self, data):
+            """Bind the shared failed-host state and task history."""
+            self.data = data
+            self.calls = []
+            self.check_count = 0
+
+        def filter(self, **kwargs):
+            """Return this target for the selected-device filters."""
+            return self
+
+        def run(self, task, on_good=True, on_failed=False):
+            """Require failed-host inclusion and return staged successful results."""
+            self.calls.append((task, on_good, on_failed))
+            assert on_failed is True
+            if task is check_config_diff:
+                self.check_count += 1
+                output = "interface drift" if self.check_count == 1 else ""
+                return {"R2": FakeHostResult(output)}
+            if task is restore_desired_config:
+                return {"R2": FakeHostResult("restored")}
+            raise AssertionError(f"Unexpected task: {task.__name__}")
+
+    class FakeNornir:
+        """Provide the selected target and shared Nornir state."""
+
+        def __init__(self):
+            """Create a target with R2 initially marked failed."""
+            self.target = FakeTarget(FakeData())
+
+        def filter(self, **kwargs):
+            """Return the target for inventory selection."""
+            return self.target
+
+    nr = FakeNornir()
+
+    result = reconcile(nr, devices=["R2"], apply=True, verify_delay=0)[0]
+
+    assert result.restored is True
+    assert result.drift == ""
+    assert result.error is None
+    assert [task for task, _, _ in nr.target.calls] == [
+        check_config_diff,
+        restore_desired_config,
+        check_config_diff,
+    ]
+    assert all(on_failed for _, _, on_failed in nr.target.calls)
+    assert nr.target.data.failed_hosts == set()
 
 
 def test_drift_tools_require_inspect_restore_and_verify(monkeypatch):

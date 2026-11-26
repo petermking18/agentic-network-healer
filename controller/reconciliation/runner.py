@@ -73,6 +73,15 @@ def _last_result(host_result) -> str:
     return str(host_result[-1].result)
 
 
+def _run_including_failed(target, task):
+    """Run a task for selected hosts, retrying and recovering failed hosts."""
+    results = target.run(task=task, on_good=True, on_failed=True)
+    for host_name, host_result in results.items():
+        if not host_result.failed:
+            target.data.recover_host(host_name)
+    return results
+
+
 def reconcile(
     nr,
     devices: list[str] | None = None,
@@ -82,7 +91,7 @@ def reconcile(
 ) -> list[ReconciliationResult]:
     """Check selected devices and optionally restore detected drift."""
     target = nr.filter(filter_func=lambda host: devices is None or host.name in devices)
-    checked = target.run(task=check_config_diff)
+    checked = _run_including_failed(target, check_config_diff)
 
     results: list[ReconciliationResult] = []
     for host_name, host_result in checked.items():
@@ -92,7 +101,9 @@ def reconcile(
         restored = False
 
         if apply and diff:
-            restored_result = target.filter(name=host_name).run(task=restore_desired_config)
+            restored_result = _run_including_failed(
+                target.filter(name=host_name), restore_desired_config
+            )
             host_restored = restored_result[host_name]
             restored = not host_restored.failed
             if host_restored.failed:
@@ -101,7 +112,9 @@ def reconcile(
             if restored:
                 for _ in range(verify_attempts):
                     time.sleep(verify_delay)
-                    verify = target.filter(name=host_name).run(task=check_config_diff)
+                    verify = _run_including_failed(
+                        target.filter(name=host_name), check_config_diff
+                    )
                     verify_result = verify[host_name]
                     verify_output = _last_result(verify_result)
                     if verify_result.failed:
