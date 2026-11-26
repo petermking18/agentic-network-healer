@@ -1,5 +1,7 @@
 # Agentic Network Healer
 
+An agentic network monitoring tool that detects configuration drift and link impairments, and automatically remediates them.
+
 ## Setup
 
 The network device images used in the topology are:
