@@ -8,35 +8,53 @@ The network device images used in the topology are:
 2. `WBITT network multitool v3.22`: Downloaded automatically by the dev container.
 3. `Nokia SR Linux`: Downloaded automatically by the dev container.
 
+Configure the agent's API key in `.env`:
+
+```bash
+cp .env.example .env
+```
+
+Deploy the Containerlab topology:
+
+```bash
+clab deploy --topo network/topology.clab.yml --reconfigure
+```
+
 ## Run monitoring
 
-Run poll-based host and configuration monitoring without applying remediation:
+Poll host reachability and configuration drift without remediating:
 
 ```bash
 docker compose run --rm controller --monitor --poll-interval 30
 ```
 
-To probe a specific source-target pair, repeat `--probe-pair`:
+Probe a specific source and destination:
 
 ```bash
 docker compose run --rm controller --monitor --probe-pair h1a 10.0.33.31
 ```
 
+Enable agentic config-drift remediation during monitoring:
+
+```bash
+docker compose run --rm controller --monitor --agent --poll-interval 30
+```
+
 ## Run reconciliation
 
-Check all routers against the inventory and templates:
+Check all routers for drift (dry run):
 
 ```bash
 docker compose run --rm controller
 ```
 
-Restore detected drift:
+Check all routers for drift, and apply reconciliation:
 
 ```bash
 docker compose run --rm controller --apply
 ```
 
-Limit reconciliation to selected devices:
+Limit reconciliation to selected routers:
 
 ```bash
 docker compose run --rm controller --devices R1 R2
@@ -44,16 +62,15 @@ docker compose run --rm controller --devices R1 R2
 
 ## Run tests
 
-Run the unit test suite:
+Run unit tests:
 
 ```bash
 python -m pytest -q tests/unit
 ```
 
-Run the live integration tests:
+Run live integration tests (requires a running topology):
 
 ```bash
 RUN_LIVE_INTEGRATION=1 python -m pytest -q tests/integration
 ```
 
-NOTE: `RUN_LIVE_INTEGRATION=1` expects the network to be running.

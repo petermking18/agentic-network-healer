@@ -15,8 +15,9 @@ def run_monitor(
     probe_username: str,
     probe_password: str,
     gatekeeper: Gatekeeper,
+    agent=None,
 ) -> None:
-    """Poll host probes and reconciliation, printing gatekeeper decisions."""
+    """Poll health signals and optionally remediate actionable config drift."""
     from controller.reconciliation import reconcile
 
     probe_pairs = probe_pairs or [
@@ -49,6 +50,8 @@ def run_monitor(
                         rtt_ms=probe.rtt_ms,
                     ))
                     print(f"probe {source}->{target}: {probe_decision.action} - {probe_decision.reason}")
+                    if probe_decision.action == "invoke-agent" and agent is not None:
+                        print("agent not invoked: this agent handles configuration drift only")
                 except (
                     OSError,
                     RuntimeError,
@@ -68,12 +71,22 @@ def run_monitor(
 
             reconciliation_results = reconcile(nr, devices=devices, apply=False)
             for result in reconciliation_results:
-                decision = gatekeeper.evaluate(HealthSignal(
+                if result.error:
+                    print(f"reconciliation {result.device}: error - {result.error}")
+                    continue
+                signal = HealthSignal(
                     source="reconciliation",
                     device=result.device,
                     config_drift=result.drift or None,
-                ))
+                )
+                decision = gatekeeper.evaluate(signal)
                 print(f"reconciliation {result.device}: {decision.action} - {decision.reason}")
+                if decision.action == "invoke-agent" and agent is not None:
+                    try:
+                        report = agent.invoke(signal)
+                        print(f"agent {result.device}: {report}")
+                    except Exception as error:
+                        print(f"agent {result.device}: failed - {type(error).__name__}: {error}")
 
             sleep(poll_interval)
     except KeyboardInterrupt:

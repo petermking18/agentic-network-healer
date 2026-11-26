@@ -20,6 +20,7 @@ class ReconciliationResult:
     drift: str
     restored: bool
     output: str
+    error: str | None = None
 
 
 def render_desired(task: Task) -> Result:
@@ -86,20 +87,28 @@ def reconcile(
     results: list[ReconciliationResult] = []
     for host_name, host_result in checked.items():
         initial_output = _last_result(host_result)
-        diff = "" if host_result.failed else initial_output
+        error = initial_output if host_result.failed else None
+        diff = "" if error else initial_output
         restored = False
 
         if apply and diff:
             restored_result = target.filter(name=host_name).run(task=restore_desired_config)
             host_restored = restored_result[host_name]
             restored = not host_restored.failed
+            if host_restored.failed:
+                error = _last_result(host_restored)
 
             if restored:
                 for _ in range(verify_attempts):
                     time.sleep(verify_delay)
                     verify = target.filter(name=host_name).run(task=check_config_diff)
-                    verify_output = _last_result(verify[host_name])
-                    if not verify[host_name].failed and not verify_output:
+                    verify_result = verify[host_name]
+                    verify_output = _last_result(verify_result)
+                    if verify_result.failed:
+                        error = verify_output
+                        diff = ""
+                        break
+                    if not verify_output:
                         diff = ""
                         break
                     diff = verify_output
@@ -109,6 +118,7 @@ def reconcile(
             drift=diff,
             restored=restored,
             output=initial_output,
+            error=error,
         ))
 
     return results

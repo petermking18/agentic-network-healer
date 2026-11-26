@@ -1,4 +1,6 @@
 from typing import cast
+from types import SimpleNamespace
+from inspect import signature
 
 from controller.adapters.eos import eos_missing_lines
 from controller.adapters.eos import EOSAdapter
@@ -6,8 +8,11 @@ from controller.adapters import get_adapter
 from controller.adapters.base import DeviceAdapter
 from controller.adapters.srlinux import SRLinuxAdapter, srl_missing_lines
 from controller.validation.ospf import validate_ospf_cost
+from controller.reconciliation.runner import reconcile
+from controller.tools.drift import DriftRemediationTools
 
 import pytest
+from langchain_core.tools import tool
 from nornir.core.task import Task
 
 
@@ -48,6 +53,78 @@ class FakeHost:
 
 class FakeTask:
     host = FakeHost()
+
+
+def test_reconcile_preserves_failed_check_as_error():
+    """Keep a failed device read distinct from an in-sync result."""
+    class FailedHostResult(list):
+        """Represent a failed Nornir host result."""
+
+        failed = True
+
+    class FakeTarget:
+        """Return a failed configuration check for the test device."""
+
+        def filter(self, **kwargs):
+            """Return the same target for a single-device selection."""
+            return self
+
+        def run(self, task):
+            """Return a Nornir-shaped failed result."""
+            return {"R1": FailedHostResult([SimpleNamespace(result="device timeout")])}
+
+    class FakeNornir:
+        """Provide the target used by reconcile."""
+
+        def filter(self, **kwargs):
+            """Return the fake target for any inventory filter."""
+            return FakeTarget()
+
+    result = reconcile(FakeNornir())[0]
+
+    assert result.drift == ""
+    assert result.error == "device timeout"
+
+
+def test_drift_tools_require_inspect_restore_and_verify(monkeypatch):
+    """Require a successful inspection and final clean check around restore."""
+    results = iter([
+        SimpleNamespace(drift="interface Ethernet2 drift", error=None, restored=False),
+        SimpleNamespace(drift="", error=None, restored=True),
+        SimpleNamespace(drift="", error=None, restored=False),
+    ])
+    calls = []
+
+    def fake_reconcile(nr, devices, apply=False):
+        """Return staged results and capture mutation mode."""
+        calls.append((devices, apply))
+        return [next(results)]
+
+    monkeypatch.setattr("controller.tools.drift.reconcile", fake_reconcile)
+    nr = SimpleNamespace(inventory=SimpleNamespace(hosts={"R1": object()}))
+    tools = DriftRemediationTools(nr)
+    tools.begin("R1")
+
+    assert not signature(tools.check_config_diff).parameters
+    assert not signature(tools.restore_desired_config).parameters
+    assert tool(tools.check_config_diff).args == {}
+    assert tool(tools.restore_desired_config).args == {}
+    assert tools.restore_desired_config().startswith("ERROR:")
+    assert tools.check_config_diff().startswith("Configuration drift detected")
+    assert "restored" in tools.restore_desired_config()
+    assert not tools.is_complete()
+    assert "verification succeeded" in tools.check_config_diff()
+    assert tools.is_complete()
+    assert calls == [(["R1"], False), (["R1"], True), (["R1"], False)]
+
+
+def test_drift_tools_reject_unknown_alert_device():
+    """Reject an alert whose device is not present in the Nornir inventory."""
+    nr = SimpleNamespace(inventory=SimpleNamespace(hosts={"R1": object()}))
+    tools = DriftRemediationTools(nr)
+
+    with pytest.raises(ValueError, match="Unknown device"):
+        tools.begin("R2")
 
 
 def test_eos_set_ospf_interface_cost(monkeypatch):

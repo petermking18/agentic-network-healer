@@ -1,5 +1,8 @@
+from types import SimpleNamespace
+
 from controller.monitoring.gatekeeper import Gatekeeper, HealthSignal
 from controller.monitoring.probe import parse_ping_output, run_host_ping_probe
+from controller.monitoring.runner import run_monitor
 
 
 def test_loss_threshold_is_strict():
@@ -27,6 +30,89 @@ def test_config_drift_is_actionable():
     decision = gatekeeper.evaluate(HealthSignal("reconciliation", "R2", config_drift="ip ospf cost 1000"))
     assert decision.action == "invoke-agent"
     assert "configuration drift" in decision.reason
+
+
+def test_monitor_does_not_evaluate_reconciliation_errors(monkeypatch):
+    """Avoid treating a failed config read as drift recovery."""
+    evaluated = []
+
+    class RecordingGatekeeper(Gatekeeper):
+        """Record health signals evaluated by the monitoring loop."""
+
+        def evaluate(self, signal):
+            """Record one signal and return a neutral decision."""
+            evaluated.append(signal)
+            return super().evaluate(signal)
+
+    monkeypatch.setattr(
+        "controller.monitoring.runner.run_host_ping_probe",
+        lambda *args, **kwargs: SimpleNamespace(packet_loss_pct=0.0, rtt_ms=1.0),
+    )
+    monkeypatch.setattr(
+        "controller.reconciliation.reconcile",
+        lambda *args, **kwargs: [SimpleNamespace(device="R1", drift="", error="device timeout")],
+    )
+    monkeypatch.setattr(
+        "controller.monitoring.runner.sleep",
+        lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    run_monitor(
+        nr=None,
+        devices=None,
+        probe_pairs=[("h1a", "10.0.33.31")],
+        poll_interval=1,
+        probe_count=1,
+        probe_username="admin",
+        probe_password="admin",
+        gatekeeper=RecordingGatekeeper(),
+    )
+
+    assert [signal.source for signal in evaluated] == ["probe"]
+
+
+def test_monitor_invokes_agent_for_actionable_config_drift(monkeypatch):
+    """Pass an actionable drift signal to the optional agent exactly once."""
+    invoked = []
+
+    class RecordingAgent:
+        """Record drift signals sent by the monitor."""
+
+        def invoke(self, signal):
+            """Record one signal and return a test incident summary."""
+            invoked.append(signal)
+            return "restored and verified"
+
+    monkeypatch.setattr(
+        "controller.monitoring.runner.run_host_ping_probe",
+        lambda *args, **kwargs: SimpleNamespace(packet_loss_pct=0.0, rtt_ms=1.0),
+    )
+    monkeypatch.setattr(
+        "controller.reconciliation.reconcile",
+        lambda *args, **kwargs: [
+            SimpleNamespace(device="R1", drift="interface Ethernet2 drift", error=None)
+        ],
+    )
+    monkeypatch.setattr(
+        "controller.monitoring.runner.sleep",
+        lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    run_monitor(
+        nr=None,
+        devices=None,
+        probe_pairs=[("h1a", "10.0.33.31")],
+        poll_interval=1,
+        probe_count=1,
+        probe_username="admin",
+        probe_password="admin",
+        gatekeeper=Gatekeeper(),
+        agent=RecordingAgent(),
+    )
+
+    assert len(invoked) == 1
+    assert invoked[0].device == "R1"
+    assert invoked[0].config_drift == "interface Ethernet2 drift"
 
 
 def test_recovery_clears_active_anomaly():

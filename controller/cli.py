@@ -1,4 +1,5 @@
 import argparse
+import os
 
 from nornir_utils.plugins.functions import print_result
 
@@ -20,6 +21,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--verbose", action="store_true", help="Print raw Nornir results")
     parser.add_argument("--monitor", action="store_true", help="Run poll-based health monitoring without mutation")
     parser.add_argument(
+        "--agent",
+        action="store_true",
+        help="Enable bounded LangChain remediation for configuration drift in monitor mode",
+    )
+    parser.add_argument(
+        "--agent-model",
+        default=os.getenv("AGENT_MODEL", "openai:gpt-4o-mini"),
+        help="LangChain model identifier (default: AGENT_MODEL or openai:gpt-4o-mini)",
+    )
+    parser.add_argument(
         "--probe-pair",
         nargs=2,
         action="append",
@@ -38,11 +49,20 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Run reconciliation or monitoring from command-line arguments."""
-    args = build_parser().parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    if args.agent and not args.monitor:
+        parser.error("--agent requires --monitor")
+
     nr = create_nornir(args.workers)
     nr.config.runner.options["num_workers"] = args.workers
 
     if args.monitor:
+        agent = None
+        if args.agent:
+            from .agent import DriftRemediationAgent
+
+            agent = DriftRemediationAgent(nr, model_name=args.agent_model)
         gatekeeper = Gatekeeper(
             packet_loss_threshold_pct=max(0.0, args.loss_threshold),
             rtt_threshold_ms=max(0.0, args.rtt_threshold),
@@ -57,6 +77,7 @@ def main() -> None:
             probe_username=args.probe_username,
             probe_password=args.probe_password,
             gatekeeper=gatekeeper,
+            agent=agent,
         )
         return
 
@@ -70,6 +91,10 @@ def main() -> None:
 
     failed = False
     for result in results:
+        if result.error:
+            failed = True
+            print(f"{result.device}: error - {result.error}")
+            continue
         if result.drift:
             failed = True
             status = "restored" if result.restored else "drift"
