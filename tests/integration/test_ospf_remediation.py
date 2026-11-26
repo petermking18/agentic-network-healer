@@ -5,7 +5,9 @@ import time
 import pytest
 
 from controller.nornir import create_nornir
-from controller.reconciliation.runner import set_ospf_interface_cost
+from controller.agent import DriftRemediationAgent
+from controller.monitoring.gatekeeper import HealthSignal
+from controller.reconciliation.runner import reconcile, set_ospf_interface_cost
 
 
 pytestmark = pytest.mark.integration
@@ -82,3 +84,39 @@ def test_ospf_cost_steers_and_restores_ecmp():
         _set_cost(nr, "R2", "eth2", 10)
 
     _wait_for_route(baseline)
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_LIVE_AGENT_INTEGRATION") != "1",
+    reason="set RUN_LIVE_AGENT_INTEGRATION=1 with model credentials to run against Containerlab",
+)
+def test_agent_remediates_induced_config_drift():
+    """Induce live SR Linux drift and verify agent restoration and final state."""
+    nr = create_nornir()
+    baseline = reconcile(nr, devices=["R2"])[0]
+    assert baseline.error is None, baseline.error
+    assert not baseline.drift, f"R2 must start in sync: {baseline.drift}"
+
+    try:
+        _set_cost(nr, "R2", "eth2", 1000)
+        drift = reconcile(nr, devices=["R2"])[0]
+        assert drift.error is None, drift.error
+        assert drift.drift, "Changing R2 eth2's OSPF cost should create detectable drift"
+
+        signal = HealthSignal(
+            source="reconciliation",
+            device="R2",
+            config_drift=drift.drift,
+        )
+        agent = DriftRemediationAgent(
+            nr,
+            model_name=os.getenv("AGENT_MODEL", "openai:gpt-4o-mini"),
+        )
+        report = agent.invoke(signal)
+        assert "without completing inspection" not in report, report
+
+        restored = reconcile(nr, devices=["R2"])[0]
+        assert restored.error is None, restored.error
+        assert not restored.drift, f"R2 remains out of sync: {restored.drift}\n{report}"
+    finally:
+        _set_cost(nr, "R2", "eth2", 10)

@@ -21,8 +21,7 @@ def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
             if address not in running:
                 missing.append(normalized)
         elif " metric " in normalized:
-            metric = normalized.rsplit("metric ", 1)[-1]
-            if not re.search(rf"\bmetric\s+{re.escape(metric)}(?:\b|$)", running):
+            if not _has_srl_ospf_metric(running_config, normalized):
                 missing.append(normalized)
         elif " router-id " in normalized:
             router_id = normalized.rsplit("router-id ", 1)[-1]
@@ -30,6 +29,40 @@ def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
                 missing.append(normalized)
 
     return missing
+
+
+def _has_srl_ospf_metric(running_config: str, desired_line: str) -> bool:
+    """Check an OSPF metric under its desired interface in hierarchical config."""
+    match = re.fullmatch(
+        r"set / network-instance (\S+) protocols ospf instance (\S+) "
+        r"area (\S+) interface (\S+) metric (\S+)",
+        desired_line,
+    )
+    if not match:
+        return False
+
+    network_instance, instance, area, interface, metric = match.groups()
+    desired_path = [
+        f"network-instance {network_instance}",
+        "protocols",
+        "ospf",
+        f"instance {instance}",
+        f"area {area}",
+        f"interface {interface}",
+    ]
+    stack: list[str] = []
+
+    for raw_line in running_config.splitlines():
+        line = " ".join(raw_line.strip().lower().split())
+        if line.endswith("{"):
+            stack.append(line[:-1].strip())
+        elif line == "}":
+            if stack:
+                stack.pop()
+        elif line == f"metric {metric}" and stack[-len(desired_path):] == desired_path:
+            return True
+
+    return False
 
 
 class SRLinuxAdapter(DeviceAdapter):

@@ -68,9 +68,15 @@ Run unit tests:
 python -m pytest -q tests/unit
 ```
 
-Run live integration tests (requires a running topology):
+Run live integration tests (requires a running network and `RUN_LIVE_INTEGRATION=1` in `.env`):
 
 ```bash
-RUN_LIVE_INTEGRATION=1 python -m pytest -q tests/integration
+python -m pytest -q tests/integration
+```
+
+Run the live drift-agent integration test (requires a running network and `RUN_LIVE_AGENT_INTEGRATION=1` in `.env`):
+
+```bash
+python -m pytest -q tests/integration/test_ospf_remediation.py::test_agent_remediates_induced_config_drift
 ```
 

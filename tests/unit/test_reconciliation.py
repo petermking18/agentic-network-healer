@@ -328,3 +328,30 @@ metric 100
         "set / interface ethernet-1/2 subinterface 0 ipv4 address 10.0.23.1/30",
         "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/2.0 metric 10",
     ]
+
+
+def test_srl_missing_lines_scopes_ospf_metric_to_interface():
+    rendered = (
+        "set / network-instance default protocols ospf instance main area 0.0.0.0 "
+        "interface ethernet-1/2.0 metric 10"
+    )
+    running = """
+network-instance default {
+    protocols {
+        ospf {
+            instance main {
+                area 0.0.0.0 {
+                    interface ethernet-1/2.0 {
+                        metric 1000
+                    }
+                    interface ethernet-1/3.0 {
+                        metric 10
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+
+    assert srl_missing_lines(rendered, running) == [rendered]
