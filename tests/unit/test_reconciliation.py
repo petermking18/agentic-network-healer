@@ -8,7 +8,12 @@ from controller.adapters import get_adapter
 from controller.adapters.base import DeviceAdapter
 from controller.adapters.srlinux import SRLinuxAdapter, srl_missing_lines
 from controller.validation.ospf import validate_ospf_cost
-from controller.reconciliation.runner import check_config_diff, reconcile, restore_desired_config
+from controller.reconciliation.runner import (
+    check_config_diff,
+    reconcile,
+    render_desired,
+    restore_desired_config,
+)
 from controller.tools.drift import DriftRemediationTools
 
 import pytest
@@ -253,6 +258,22 @@ def test_srlinux_set_ospf_interface_cost(monkeypatch):
         "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/2.0 metric 1000",
         "commit now",
     ]
+
+
+def test_srlinux_desired_config_leaves_commit_to_adapter():
+    host_data = {
+        "role": "router",
+        "template_prefix": "srlinux",
+        "router_id": "2.2.2.2",
+        "ospf_area": "0.0.0.0",
+        "interfaces": {"eth2": {"ip": "10.0.23.1/30", "ospf_cost": 10}},
+    }
+    host = SimpleNamespace(data=host_data, get=host_data.get)
+    task = cast(Task, SimpleNamespace(host=host))
+
+    rendered = render_desired(task).result
+
+    assert "commit now" not in rendered.splitlines()
 
 
 @pytest.mark.parametrize("interface,cost", [("eth1", 1000), ("eth2", 0), ("eth2", 65536)])

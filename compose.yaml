@@ -1,7 +1,12 @@
 services:
   broker:
     image: nats:2.11-alpine
-    command: ["-js", "-m", "8222"]
+    command: ["-c", "/etc/nats/nats-server.conf"]
+    environment:
+      NATS_TRACE_VERBOSE: ${NATS_TRACE_VERBOSE:-true}
+      NATS_MAX_TRACED_MSG_LEN: ${NATS_MAX_TRACED_MSG_LEN:-4096}
+    volumes:
+      - ./nats/nats-server.conf:/etc/nats/nats-server.conf:ro
     ports:
       - "4222:4222"
       - "8222:8222"
@@ -17,7 +22,7 @@ services:
     network_mode: host
     volumes:
       - ./network/gnmic.yaml:/etc/gnmic/gnmic.yaml:ro
-    command: ["--config", "/etc/gnmic/gnmic.yaml", "subscribe"]
+    command: ["--config", "/etc/gnmic/gnmic.yaml", "--log", "subscribe"]
     depends_on:
       broker:
         condition: service_healthy
@@ -70,6 +75,7 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-openai:gpt-4o-mini}
       NATS_URL: nats://127.0.0.1:4222
+      CONTROLLER_LOG_NO_ACTION_DECISIONS: ${CONTROLLER_LOG_NO_ACTION_DECISIONS:-false}
     depends_on:
       broker:
         condition: service_healthy

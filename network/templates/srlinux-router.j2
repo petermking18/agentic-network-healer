@@ -18,4 +18,3 @@ set / network-instance default protocols ospf instance main area {{ host.data.os
 set / network-instance default protocols ospf instance main area {{ host.data.ospf_area }} interface ethernet-1/{{ name[3:] }}.0 interface-type point-to-point
 set / network-instance default protocols ospf instance main area {{ host.data.ospf_area }} interface ethernet-1/{{ name[3:] }}.0 metric {{ interface.ospf_cost }}
 {% endfor %}
-commit now

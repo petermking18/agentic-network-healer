@@ -59,6 +59,46 @@ def normalize_interface_event(payload: Any) -> HealthSignal:
     )
 
 
+def normalize_interface_events(payload: Any) -> list[HealthSignal]:
+    """Normalize gNMIc batches into one health signal per interface."""
+    decoded = _decode_payload(payload)
+    records = decoded if isinstance(decoded, list) else [decoded]
+    if not all(isinstance(record, dict) for record in records):
+        raise TypeError("gNMI interface payload must contain JSON objects")
+
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
+    legacy_signals: list[HealthSignal] = []
+
+    for record in records:
+        tags = record.get("tags")
+        values = record.get("values")
+        if not isinstance(tags, dict) or not isinstance(values, dict):
+            legacy_signals.append(normalize_interface_event(record))
+            continue
+
+        source = tags.get("source") or tags.get("target") or record.get("source")
+        interface = tags.get("interface_name") or tags.get("interface")
+        if source is None or interface is None:
+            continue
+
+        device = str(source).upper()
+        interface = str(interface)
+
+        for path, value in values.items():
+            if not isinstance(path, str):
+                continue
+            field = path.rsplit("/", 1)[-1].rsplit(":", 1)[-1].replace("-", "_")
+            if field in {"oper_status", "oper_state"}:
+                signal = grouped.setdefault(
+                    (device, interface), {"device": device, "interface": interface}
+                )
+                signal["oper_status"] = value
+
+    return legacy_signals + [
+        normalize_interface_event(event) for event in grouped.values()
+    ]
+
+
 def normalize_config_event(payload: Any) -> HealthSignal | None:
     """Convert a config status event into a drift or recovery signal."""
     event = _load_payload(payload)
@@ -99,16 +139,21 @@ def format_probe_endpoint(host: str | None, address: str | None) -> str:
 
 
 def _load_payload(payload: Any) -> dict[str, Any]:
-    if isinstance(payload, dict):
-        return payload
+    value = _decode_payload(payload)
+    if isinstance(value, dict):
+        return value
+    if isinstance(payload, (bytes, str)):
+        raise ValueError("Telemetry payload must be a JSON object")
+    raise TypeError("Telemetry payload must be a mapping or JSON string")
+
+
+def _decode_payload(payload: Any) -> Any:
+    """Decode JSON bytes or text while preserving already-decoded values."""
     if isinstance(payload, bytes):
         payload = payload.decode("utf-8")
     if isinstance(payload, str):
-        value = json.loads(payload)
-        if not isinstance(value, dict):
-            raise ValueError("Telemetry payload must be a JSON object")
-        return value
-    raise TypeError("Telemetry payload must be a mapping or JSON string")
+        return json.loads(payload)
+    return payload
 
 
 def _optional_float(value: Any) -> float | None:

@@ -1,31 +1,51 @@
 targets:
   R1:
-    address: clab-network-R1:57400
+    address: 172.20.20.10:6030
     username: admin
     password: admin
     insecure: true
+    subscriptions:
+      - eos-interfaces
   R2:
-    address: clab-network-R2:57400
+    address: 172.20.20.5:57401
     username: admin
     password: NokiaSrl1!
     insecure: true
+    subscriptions:
+      - srlinux-interfaces
   R3:
-    address: clab-network-R3:57400
+    address: 172.20.20.6:6030
     username: admin
     password: admin
     insecure: true
+    subscriptions:
+      - eos-interfaces
   R4:
-    address: clab-network-R4:57400
+    address: 172.20.20.7:57401
     username: admin
     password: NokiaSrl1!
     insecure: true
+    subscriptions:
+      - srlinux-interfaces
 
 subscriptions:
-  interfaces:
+  eos-interfaces:
     paths:
-      - /interfaces/interface/state
-    mode: sample
-    sample_interval: 5s
+      - /interfaces/interface[name=Ethernet1]/state
+      - /interfaces/interface[name=Ethernet2]/state
+      - /interfaces/interface[name=Ethernet3]/state
+    mode: stream
+    stream-mode: sample
+    sample-interval: 5s
+  srlinux-interfaces:
+    paths:
+      - /interface[name=ethernet-1/2]/oper-state
+      - /interface[name=ethernet-1/2]/statistics
+      - /interface[name=ethernet-1/3]/oper-state
+      - /interface[name=ethernet-1/3]/statistics
+    mode: stream
+    stream-mode: sample
+    sample-interval: 5s
 
 outputs:
   nats:

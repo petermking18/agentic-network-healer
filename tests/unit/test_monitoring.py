@@ -1,5 +1,8 @@
+import logging
+import json
+
 from controller.monitoring.gatekeeper import Gatekeeper, GatekeeperDecision, HealthSignal
-from controller.monitoring.runner import run_monitor
+from controller.monitoring.runner import _log_gatekeeper_decision, run_monitor
 from collectors.icmp.probe import parse_ping_output, run_host_ping_probe
 
 
@@ -28,6 +31,50 @@ def test_config_drift_is_actionable():
     decision = gatekeeper.evaluate(HealthSignal("reconciliation", "R2", config_drift="ip ospf cost 1000"))
     assert decision.action == "invoke-agent"
     assert "configuration drift" in decision.reason
+
+
+def test_no_action_gatekeeper_decisions_are_omitted_by_default(caplog, monkeypatch):
+    """Keep normal gatekeeper decisions out of controller logs by default."""
+    monkeypatch.delenv("CONTROLLER_LOG_NO_ACTION_DECISIONS", raising=False)
+    decision = GatekeeperDecision(
+        "none",
+        "Within thresholds",
+        HealthSignal(
+            "probe",
+            "R1",
+            packet_loss_pct=0.0,
+            source_host="h1a",
+            target_host="h3a",
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        _log_gatekeeper_decision(decision)
+
+    assert not caplog.records
+
+
+def test_no_action_gatekeeper_decisions_can_be_enabled(caplog, monkeypatch):
+    """Include normal gatekeeper decisions when the container switch is enabled."""
+    monkeypatch.setenv("CONTROLLER_LOG_NO_ACTION_DECISIONS", "true")
+    decision = GatekeeperDecision(
+        "none",
+        "Within thresholds",
+        HealthSignal(
+            "probe",
+            "R1",
+            packet_loss_pct=0.0,
+            source_host="h1a",
+            target_host="h3a",
+        ),
+    )
+
+    with caplog.at_level(logging.INFO):
+        _log_gatekeeper_decision(decision)
+
+    assert "gatekeeper decision=none" in caplog.text
+    assert "source_host=h1a target_host=h3a" in caplog.text
+    assert "packet_loss_pct=0.0" in caplog.text
 
 
 def test_monitor_invokes_agent_for_actionable_config_event(monkeypatch):
@@ -264,6 +311,47 @@ def test_normalize_interface_event_marks_down_interface():
     assert signal.device == "R2"
     assert signal.interface == "eth3"
     assert signal.packet_loss_pct == 100.0
+
+
+def test_normalize_gnmic_interface_batch_groups_records_by_device_and_interface():
+    from controller.monitoring.events import normalize_interface_events
+
+    payload = json.dumps(
+        [
+            {
+                "tags": {"interface_name": "Ethernet1", "source": "r1"},
+                "values": {"/interfaces/interface/state/oper-status": "UP"},
+            },
+            {
+                "tags": {"interface_name": "Ethernet1", "source": "r1"},
+                "values": {
+                    "/interfaces/interface/state/counters/in-errors": 2,
+                    "/interfaces/interface/state/counters/out-discards": 3,
+                },
+            },
+            {
+                "tags": {"interface_name": "Ethernet2", "source": "r1"},
+                "values": {"/interfaces/interface/state/counters/in-errors": 42},
+            },
+            {
+                "tags": {"interface_name": "ethernet-1/2", "source": "r2"},
+                "values": {
+                    "//srl_nokia-interfaces:interface.1/oper-state": "down",
+                    "//srl_nokia-interfaces:interface.1/statistics/in-error-packets": 0,
+                },
+            },
+        ]
+    )
+
+    signals = normalize_interface_events(payload)
+
+    assert len(signals) == 2
+    eos_signal = next(signal for signal in signals if signal.device == "R1")
+    srl_signal = next(signal for signal in signals if signal.device == "R2")
+    assert eos_signal.interface == "Ethernet1"
+    assert eos_signal.packet_loss_pct is None
+    assert srl_signal.interface == "ethernet-1/2"
+    assert srl_signal.packet_loss_pct == 100.0
 
 
 def test_normalize_config_status_events_into_drift_and_recovery():

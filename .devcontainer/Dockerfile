@@ -2,7 +2,7 @@ FROM ghcr.io/srl-labs/containerlab/devcontainer-dind-slim:latest
 
 USER root
 
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get upgrade -y && apt-get install -y tmux && rm -rf /var/lib/apt/lists/*
 
 RUN groupadd -f clab_admins && usermod -aG clab_admins,docker vscode
 

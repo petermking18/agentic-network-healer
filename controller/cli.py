@@ -1,4 +1,5 @@
 import argparse
+import logging
 import os
 
 from .agent import DriftRemediationAgent
@@ -30,6 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """Run the event-driven telemetry and remediation controller."""
+    logging.getLogger("paramiko").setLevel(logging.WARNING)
+    logging.getLogger("httpx2").setLevel(logging.WARNING)
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     parser = build_parser()
     args = parser.parse_args()
 
