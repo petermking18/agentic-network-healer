@@ -1,8 +1,8 @@
 from types import SimpleNamespace
 
 from controller.monitoring.gatekeeper import Gatekeeper, HealthSignal
-from controller.monitoring.probe import parse_ping_output, run_host_ping_probe
 from controller.monitoring.runner import run_monitor
+from collectors.icmp.probe import parse_ping_output, run_host_ping_probe
 
 
 def test_loss_threshold_is_strict():
@@ -33,7 +33,7 @@ def test_config_drift_is_actionable():
 
 
 def test_monitor_does_not_evaluate_reconciliation_errors(monkeypatch):
-    """Avoid treating a failed config read as drift recovery."""
+    """Ignore failed config reads instead of treating them as drift or recovery."""
     evaluated = []
 
     class RecordingGatekeeper(Gatekeeper):
@@ -44,10 +44,6 @@ def test_monitor_does_not_evaluate_reconciliation_errors(monkeypatch):
             evaluated.append(signal)
             return super().evaluate(signal)
 
-    monkeypatch.setattr(
-        "controller.monitoring.runner.run_host_ping_probe",
-        lambda *args, **kwargs: SimpleNamespace(packet_loss_pct=0.0, rtt_ms=1.0),
-    )
     monkeypatch.setattr(
         "controller.reconciliation.reconcile",
         lambda *args, **kwargs: [SimpleNamespace(device="R1", drift="", error="device timeout")],
@@ -60,15 +56,11 @@ def test_monitor_does_not_evaluate_reconciliation_errors(monkeypatch):
     run_monitor(
         nr=None,
         devices=None,
-        probe_pairs=[("h1a", "10.0.33.31")],
         poll_interval=1,
-        probe_count=1,
-        probe_username="admin",
-        probe_password="admin",
         gatekeeper=RecordingGatekeeper(),
     )
 
-    assert [signal.source for signal in evaluated] == ["probe"]
+    assert evaluated == []
 
 
 def test_monitor_invokes_agent_for_actionable_config_drift(monkeypatch):
@@ -84,10 +76,6 @@ def test_monitor_invokes_agent_for_actionable_config_drift(monkeypatch):
             return "restored and verified"
 
     monkeypatch.setattr(
-        "controller.monitoring.runner.run_host_ping_probe",
-        lambda *args, **kwargs: SimpleNamespace(packet_loss_pct=0.0, rtt_ms=1.0),
-    )
-    monkeypatch.setattr(
         "controller.reconciliation.reconcile",
         lambda *args, **kwargs: [
             SimpleNamespace(device="R1", drift="interface Ethernet2 drift", error=None)
@@ -101,11 +89,7 @@ def test_monitor_invokes_agent_for_actionable_config_drift(monkeypatch):
     run_monitor(
         nr=None,
         devices=None,
-        probe_pairs=[("h1a", "10.0.33.31")],
         poll_interval=1,
-        probe_count=1,
-        probe_username="admin",
-        probe_password="admin",
         gatekeeper=Gatekeeper(),
         agent=RecordingAgent(),
     )
@@ -166,7 +150,7 @@ def test_host_ping_probe_runs_ssh_command(monkeypatch):
         calls["handler"] = kwargs
         return FakeConnection()
 
-    monkeypatch.setattr("controller.monitoring.probe.ConnectHandler", fake_connect_handler)
+    monkeypatch.setattr("collectors.icmp.probe.ConnectHandler", fake_connect_handler)
 
     result = run_host_ping_probe("h1a", "10.0.33.31", count=5)
 
@@ -190,7 +174,7 @@ def test_host_ping_probe_normalizes_list_output(monkeypatch):
             pass
 
     monkeypatch.setattr(
-        "controller.monitoring.probe.ConnectHandler",
+        "collectors.icmp.probe.ConnectHandler",
         lambda **kwargs: FakeConnection(),
     )
 
@@ -211,3 +195,95 @@ rtt min/avg/max/mdev = 10.104/12.345/15.123/1.234 ms
     assert result.received == 5
     assert result.packet_loss_pct == 0
     assert result.rtt_ms == 12.345
+
+
+def test_normalize_probe_event():
+    from controller.monitoring.events import normalize_probe_event
+
+    signal = normalize_probe_event({
+        "source": "probe",
+        "packet_loss_pct": 12.5,
+        "rtt_ms": 55.2,
+        "source_host": "h1a",
+        "source_ip": "10.0.11.11",
+        "target_host": "h3a",
+        "target_ip": "10.0.33.31",
+    })
+
+    assert signal.source == "probe"
+    assert signal.device == "R1"
+    assert signal.interface == "10.0.33.31"
+    assert signal.packet_loss_pct == 12.5
+    assert signal.rtt_ms == 55.2
+    assert signal.source_host == "h1a"
+    assert signal.source_ip == "10.0.11.11"
+    assert signal.target_host == "h3a"
+    assert signal.target_ip == "10.0.33.31"
+
+
+def test_format_probe_endpoint_uses_hostname_and_ip_symmetrically():
+    from controller.monitoring.events import format_probe_endpoint
+
+    assert format_probe_endpoint("h1a", "10.0.11.11") == "h1a (10.0.11.11)"
+    assert format_probe_endpoint("h3a", "10.0.33.31") == "h3a (10.0.33.31)"
+    assert format_probe_endpoint(None, "10.0.33.31") == "10.0.33.31"
+
+
+def test_probe_pairs_resolve_hostnames_from_shared_config():
+    from collectors.icmp.probe_publisher import (
+        DEFAULT_PROBE_PAIRS,
+        load_host_ips,
+        parse_probe_pairs,
+        resolve_probe_pairs,
+    )
+
+    host_ips = load_host_ips()
+
+    assert parse_probe_pairs("") == list(DEFAULT_PROBE_PAIRS)
+    assert parse_probe_pairs("h1a=h3a,h1b=h3b") == [("h1a", "h3a"), ("h1b", "h3b")]
+    assert resolve_probe_pairs([("h1a", "h3a")], host_ips) == [
+        ("h1a", "10.0.11.11", "h3a", "10.0.33.31")
+    ]
+
+
+def test_endpoint_config_matches_containerlab_host_addresses():
+    from ipaddress import ip_interface
+    from pathlib import Path
+
+    import yaml
+
+    from collectors.icmp.probe_publisher import load_host_ips
+
+    repo_root = Path(__file__).resolve().parents[2]
+    endpoint_config = repo_root / "network" / "endpoints.yaml"
+    topology_file = repo_root / "network" / "topology.clab.yml"
+    host_ips = load_host_ips(endpoint_config)
+    topology = yaml.safe_load(topology_file.read_text(encoding="utf-8"))
+    nodes = topology["topology"]["nodes"]
+
+    for host, address in host_ips.items():
+        node = nodes[host]
+        assert node["group"] == "linux-hosts"
+        assert str(ip_interface(node["env"]["HOST_CIDR"]).ip) == address
+
+
+def test_normalize_interface_event_marks_down_interface():
+    from controller.monitoring.events import normalize_interface_event
+
+    signal = normalize_interface_event({
+        "device": "R2",
+        "interface": "eth3",
+        "oper_status": "DOWN",
+    })
+
+    assert signal.source == "telemetry.interface"
+    assert signal.device == "R2"
+    assert signal.interface == "eth3"
+    assert signal.packet_loss_pct == 100.0
+
+
+def test_map_probe_scope_maps_edge_hosts():
+    from controller.monitoring.events import map_probe_scope
+
+    assert map_probe_scope("h1a", "10.0.33.31") == ("R1", "10.0.33.31")
+    assert map_probe_scope("h3b", "10.0.11.12") == ("R3", "10.0.11.12")

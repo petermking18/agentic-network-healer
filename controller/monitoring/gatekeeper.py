@@ -15,6 +15,14 @@ class HealthSignal:
     packet_loss_pct: float | None = None
     rtt_ms: float | None = None
     config_drift: str | None = None
+    source_host: str | None = None
+    """Originating host for probes, when distinct from the scoped device."""
+    source_ip: str | None = None
+    """Source host IP address for probe events."""
+    target_host: str | None = None
+    """Destination host name for probe events, when known."""
+    target_ip: str | None = None
+    """Destination IP address for probe events."""
 
 
 @dataclass(frozen=True)

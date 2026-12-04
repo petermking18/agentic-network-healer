@@ -1,0 +1,3 @@
+netmiko
+nats-py>=2.10,<3.0
+PyYAML>=6.0,<7.0

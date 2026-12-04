@@ -1,0 +1,34 @@
+targets:
+  R1:
+    address: clab-network-R1:57400
+    username: admin
+    password: admin
+    insecure: true
+  R2:
+    address: clab-network-R2:57400
+    username: admin
+    password: NokiaSrl1!
+    insecure: true
+  R3:
+    address: clab-network-R3:57400
+    username: admin
+    password: admin
+    insecure: true
+  R4:
+    address: clab-network-R4:57400
+    username: admin
+    password: NokiaSrl1!
+    insecure: true
+
+subscriptions:
+  interfaces:
+    paths:
+      - /interfaces/interface/state
+    mode: sample
+    sample_interval: 5s
+
+outputs:
+  nats:
+    type: nats
+    address: nats://127.0.0.1:4222
+    subject: telemetry.interfaces

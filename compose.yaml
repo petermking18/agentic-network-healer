@@ -1,4 +1,47 @@
 services:
+  broker:
+    image: nats:2.11-alpine
+    command: ["-js", "-m", "8222"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+
+  collector-gnmic:
+    image: ghcr.io/openconfig/gnmic:latest
+    network_mode: host
+    volumes:
+      - ./network/gnmic.yaml:/etc/gnmic/gnmic.yaml:ro
+    command: ["--config", "/etc/gnmic/gnmic.yaml", "subscribe"]
+    depends_on:
+      broker:
+        condition: service_healthy
+    restart: unless-stopped
+
+  collector-icmp:
+    build:
+      context: ./collectors/icmp
+    network_mode: host
+    environment:
+      NATS_URL: nats://127.0.0.1:4222
+      ENDPOINTS_CONFIG: /etc/agentic-network-healer/endpoints.yaml
+      PROBE_INTERVAL: ${PROBE_INTERVAL:-15}
+      PROBE_COUNT: ${PROBE_COUNT:-5}
+      PROBE_PAIRS: ${PROBE_PAIRS:-}
+    volumes:
+      - ./network/endpoints.yaml:/etc/agentic-network-healer/endpoints.yaml:ro
+    entrypoint: ["python", "-m", "icmp_collector.probe_publisher"]
+    command: []
+    depends_on:
+      broker:
+        condition: service_healthy
+    restart: unless-stopped
+
   controller:
     build:
       context: ./controller
@@ -9,4 +52,12 @@ services:
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-openai:gpt-4o-mini}
-    command: ["--devices", "R1", "R2", "R3", "R4"]
+      NATS_URL: nats://127.0.0.1:4222
+    depends_on:
+      broker:
+        condition: service_healthy
+      collector-gnmic:
+        condition: service_started
+      collector-icmp:
+        condition: service_started
+    restart: unless-stopped

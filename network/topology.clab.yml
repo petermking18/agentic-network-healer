@@ -1,6 +1,22 @@
 name: network
 
 topology:
+  groups:
+    linux-hosts:
+      kind: linux
+      image: wbitt/network-multitool:3.22
+      exec:
+        - apk add --no-cache openssh sudo
+        - adduser -D admin
+        - "sh -c \"echo 'admin:admin' | chpasswd\""
+        - adduser admin wheel
+        - "sh -c \"echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin\""
+        - chmod 440 /etc/sudoers.d/admin
+        - ssh-keygen -A
+        - /usr/sbin/sshd
+        - "sh -c 'ip addr add \"$HOST_CIDR\" dev eth1'"
+        - ip link set eth1 up
+        - "sh -c 'ip route replace default via \"$HOST_GATEWAY\" dev eth1'"
   nodes:
     R1:
       kind: arista_ceos
@@ -25,65 +41,25 @@ topology:
       image: ceos:4.32.0F
       startup-config: configs/sw3.cfg
     h1a:
-      kind: linux
-      image: wbitt/network-multitool:3.22
-      exec:
-      - apk add --no-cache openssh sudo
-      - adduser -D admin
-      - "sh -c \"echo 'admin:admin' | chpasswd\""
-      - adduser admin wheel
-      - "sh -c \"echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin\""
-      - chmod 440 /etc/sudoers.d/admin
-      - ssh-keygen -A
-      - /usr/sbin/sshd
-      - ip addr add 10.0.11.11/24 dev eth1
-      - ip link set eth1 up
-      - ip route replace default via 10.0.11.1 dev eth1
+      group: linux-hosts
+      env:
+        HOST_CIDR: "10.0.11.11/24"
+        HOST_GATEWAY: "10.0.11.1"
     h1b:
-      kind: linux
-      image: wbitt/network-multitool:3.22
-      exec:
-      - apk add --no-cache openssh sudo
-      - adduser -D admin
-      - "sh -c \"echo 'admin:admin' | chpasswd\""
-      - adduser admin wheel
-      - "sh -c \"echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin\""
-      - chmod 440 /etc/sudoers.d/admin
-      - ssh-keygen -A
-      - /usr/sbin/sshd
-      - ip addr add 10.0.11.12/24 dev eth1
-      - ip link set eth1 up
-      - ip route replace default via 10.0.11.1 dev eth1
+      group: linux-hosts
+      env:
+        HOST_CIDR: "10.0.11.12/24"
+        HOST_GATEWAY: "10.0.11.1"
     h3a:
-      kind: linux
-      image: wbitt/network-multitool:3.22
-      exec:
-      - apk add --no-cache openssh sudo
-      - adduser -D admin
-      - "sh -c \"echo 'admin:admin' | chpasswd\""
-      - adduser admin wheel
-      - "sh -c \"echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin\""
-      - chmod 440 /etc/sudoers.d/admin
-      - ssh-keygen -A
-      - /usr/sbin/sshd
-      - ip addr add 10.0.33.31/24 dev eth1
-      - ip link set eth1 up
-      - ip route replace default via 10.0.33.1 dev eth1
+      group: linux-hosts
+      env:
+        HOST_CIDR: "10.0.33.31/24"
+        HOST_GATEWAY: "10.0.33.1"
     h3b:
-      kind: linux
-      image: wbitt/network-multitool:3.22
-      exec:
-      - apk add --no-cache openssh sudo
-      - adduser -D admin
-      - "sh -c \"echo 'admin:admin' | chpasswd\""
-      - adduser admin wheel
-      - "sh -c \"echo 'admin ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/admin\""
-      - chmod 440 /etc/sudoers.d/admin
-      - ssh-keygen -A
-      - /usr/sbin/sshd
-      - ip addr add 10.0.33.32/24 dev eth1
-      - ip link set eth1 up
-      - ip route replace default via 10.0.33.1 dev eth1
+      group: linux-hosts
+      env:
+        HOST_CIDR: "10.0.33.32/24"
+        HOST_GATEWAY: "10.0.33.1"
 
   links:
   - endpoints: [ "R1:eth2", "R2:e1-3" ]

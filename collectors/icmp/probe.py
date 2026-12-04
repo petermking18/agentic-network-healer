@@ -1,3 +1,5 @@
+"""Run ICMP measurements from topology hosts over SSH."""
+
 import re
 from dataclasses import dataclass
 
@@ -6,7 +8,7 @@ from netmiko import ConnectHandler
 
 @dataclass(frozen=True)
 class ProbeResult:
-    """Represent the measured packet-loss and RTT results."""
+    """Represent packet-loss and RTT measurements from one ping."""
 
     target: str
     transmitted: int
@@ -16,7 +18,7 @@ class ProbeResult:
 
 
 def parse_ping_output(output: str, target: str) -> ProbeResult:
-    """Parse linux ping summary output."""
+    """Parse the summary from a Linux ping command."""
     loss_match = re.search(r"([\d.]+)%\s*(?:packet\s*)?loss", output, re.IGNORECASE)
     transmitted_match = re.search(r"(\d+)\s+(?:packets?\s+)?transmitted", output, re.IGNORECASE)
     received_match = re.search(r"(\d+)\s+(?:packets?\s+)?received", output, re.IGNORECASE)
@@ -40,7 +42,7 @@ def run_host_ping_probe(
     username: str = "admin",
     password: str = "admin",
 ) -> ProbeResult:
-    """Runs a ping probe from one topology host to another."""
+    """Run a ping from a Containerlab host and return its measurements."""
     if count < 1:
         raise ValueError("Ping count must be at least 1")
 
@@ -59,11 +61,7 @@ def run_host_ping_probe(
     finally:
         connection.disconnect()
 
-    if isinstance(command_output, list):
-        output = "\n".join(str(line) for line in command_output)
-    else:
-        output = str(command_output)
-
+    output = "\n".join(str(line) for line in command_output) if isinstance(command_output, list) else str(command_output)
     if "packet loss" not in output.lower() and "packets transmitted" not in output.lower():
         raise RuntimeError(f"Ping probe failed: {output.strip() or 'no output'}")
     return parse_ping_output(output, target)

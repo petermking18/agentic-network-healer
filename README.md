@@ -22,63 +22,51 @@ Deploy the Containerlab topology:
 clab deploy --topo network/topology.clab.yml --reconfigure
 ```
 
-## Run monitoring
+## Run services
 
-Poll host reachability and configuration drift without remediating:
+Build and start the microservice stack:
 
 ```bash
-docker compose run --rm controller --monitor --poll-interval 30
+docker compose up --build
 ```
 
-Probe a specific source and destination:
+Observe service logs:
 
 ```bash
-docker compose run --rm controller --monitor --probe-pair h1a 10.0.33.31
+docker compose logs -f
 ```
 
-Enable agentic config-drift remediation during monitoring:
+Stop the services:
 
 ```bash
-docker compose run --rm controller --monitor --agent --poll-interval 30
-```
-
-## Run reconciliation
-
-Check all routers for drift (dry run):
-
-```bash
-docker compose run --rm controller
-```
-
-Check all routers for drift, and apply reconciliation:
-
-```bash
-docker compose run --rm controller --apply
-```
-
-Limit reconciliation to selected routers:
-
-```bash
-docker compose run --rm controller --devices R1 R2
+docker compose down
 ```
 
 ## Run tests
 
-Run unit tests:
+Unit tests:
 
 ```bash
 python -m pytest -q tests/unit
 ```
 
-Run live integration tests (requires a running network and `RUN_LIVE_INTEGRATION=1` in `.env`):
+All integration tests:
 
 ```bash
 python -m pytest -q tests/integration
 ```
 
-Run the live drift-agent integration test (requires a running network and `RUN_LIVE_AGENT_INTEGRATION=1` in `.env`):
+Live integration tests require a running Containerlab network. Set `RUN_LIVE_INTEGRATION=1` in `.env` for reconciliation tests, and `RUN_LIVE_AGENT_INTEGRATION=1` for the live agent test.
 
-```bash
-python -m pytest -q tests/integration/test_ospf_remediation.py::test_agent_remediates_induced_config_drift
-```
+## Run manual scenarios
 
+After network and services are running:
+
+1. Induce config drift:
+   Sets R2's `eth2` interface's OSPF cost to `1000`. The running controller should detect and remediate it.
+
+   ```bash
+   python -m scripts.scenarios.induce_config_drift
+   ```
+
+2. TODO
