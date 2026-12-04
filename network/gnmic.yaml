@@ -1,27 +1,27 @@
 targets:
   R1:
-    address: 172.20.20.10:6030
+    address: clab-network-R1:6030
     username: admin
     password: admin
     insecure: true
     subscriptions:
       - eos-interfaces
   R2:
-    address: 172.20.20.5:57401
+    address: clab-network-R2:57401
     username: admin
     password: NokiaSrl1!
     insecure: true
     subscriptions:
       - srlinux-interfaces
   R3:
-    address: 172.20.20.6:6030
+    address: clab-network-R3:6030
     username: admin
     password: admin
     insecure: true
     subscriptions:
       - eos-interfaces
   R4:
-    address: 172.20.20.7:57401
+    address: clab-network-R4:57401
     username: admin
     password: NokiaSrl1!
     insecure: true
