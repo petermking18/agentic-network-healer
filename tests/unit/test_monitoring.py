@@ -1,6 +1,4 @@
-from types import SimpleNamespace
-
-from controller.monitoring.gatekeeper import Gatekeeper, HealthSignal
+from controller.monitoring.gatekeeper import Gatekeeper, GatekeeperDecision, HealthSignal
 from controller.monitoring.runner import run_monitor
 from collectors.icmp.probe import parse_ping_output, run_host_ping_probe
 
@@ -32,71 +30,57 @@ def test_config_drift_is_actionable():
     assert "configuration drift" in decision.reason
 
 
-def test_monitor_does_not_evaluate_reconciliation_errors(monkeypatch):
-    """Ignore failed config reads instead of treating them as drift or recovery."""
-    evaluated = []
-
-    class RecordingGatekeeper(Gatekeeper):
-        """Record health signals evaluated by the monitoring loop."""
-
-        def evaluate(self, signal):
-            """Record one signal and return a neutral decision."""
-            evaluated.append(signal)
-            return super().evaluate(signal)
-
-    monkeypatch.setattr(
-        "controller.reconciliation.reconcile",
-        lambda *args, **kwargs: [SimpleNamespace(device="R1", drift="", error="device timeout")],
-    )
-    monkeypatch.setattr(
-        "controller.monitoring.runner.sleep",
-        lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
-    )
-
-    run_monitor(
-        nr=None,
-        devices=None,
-        poll_interval=1,
-        gatekeeper=RecordingGatekeeper(),
-    )
-
-    assert evaluated == []
-
-
-def test_monitor_invokes_agent_for_actionable_config_drift(monkeypatch):
-    """Pass an actionable drift signal to the optional agent exactly once."""
+def test_monitor_invokes_agent_for_actionable_config_event(monkeypatch):
+    """Pass an actionable broker drift decision to the agent exactly once."""
     invoked = []
+    consumer_options = {}
 
     class RecordingAgent:
-        """Record drift signals sent by the monitor."""
+        """Record config drift signals sent by the monitor."""
 
         def invoke(self, signal):
             """Record one signal and return a test incident summary."""
             invoked.append(signal)
             return "restored and verified"
 
-    monkeypatch.setattr(
-        "controller.reconciliation.reconcile",
-        lambda *args, **kwargs: [
-            SimpleNamespace(device="R1", drift="interface Ethernet2 drift", error=None)
-        ],
-    )
+    class FakeConsumer:
+        """Capture the event callback and simulate one actionable config event."""
+
+        def __init__(self, gatekeeper, url, on_decision):
+            """Store the configured gatekeeper, broker URL, and callback."""
+            consumer_options.update(gatekeeper=gatekeeper, url=url)
+            self.on_decision = on_decision
+
+        def start(self):
+            """Deliver a drift event decision to the monitor callback."""
+            signal = HealthSignal(
+                source="reconciliation",
+                device="R1",
+                config_drift="interface Ethernet2 drift",
+            )
+            self.on_decision(GatekeeperDecision("invoke-agent", "configuration drift", signal))
+
+        def stop(self):
+            """Record cooperative monitor shutdown."""
+            consumer_options["stopped"] = True
+
+    monkeypatch.setattr("controller.monitoring.nats_consumer.NatsTelemetryConsumer", FakeConsumer)
     monkeypatch.setattr(
         "controller.monitoring.runner.sleep",
         lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
     run_monitor(
-        nr=None,
-        devices=None,
-        poll_interval=1,
         gatekeeper=Gatekeeper(),
         agent=RecordingAgent(),
+        nats_url="nats://broker:4222",
     )
 
     assert len(invoked) == 1
     assert invoked[0].device == "R1"
     assert invoked[0].config_drift == "interface Ethernet2 drift"
+    assert consumer_options["url"] == "nats://broker:4222"
+    assert consumer_options["stopped"] is True
 
 
 def test_recovery_clears_active_anomaly():
@@ -280,6 +264,24 @@ def test_normalize_interface_event_marks_down_interface():
     assert signal.device == "R2"
     assert signal.interface == "eth3"
     assert signal.packet_loss_pct == 100.0
+
+
+def test_normalize_config_status_events_into_drift_and_recovery():
+    from controller.monitoring.events import normalize_config_event
+
+    drift = normalize_config_event({
+        "device": "R1",
+        "status": "drift",
+        "config_drift": "missing OSPF cost",
+    })
+    clean = normalize_config_event({"device": "R1", "status": "in_sync"})
+    failed = normalize_config_event({"device": "R1", "status": "error", "error": "timeout"})
+
+    assert drift.source == "reconciliation"
+    assert drift.config_drift == "missing OSPF cost"
+    assert clean.source == "reconciliation"
+    assert clean.config_drift is None
+    assert failed is None
 
 
 def test_map_probe_scope_maps_edge_hosts():

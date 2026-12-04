@@ -1,0 +1,5 @@
+nornir>=3.4,<4.0
+nornir-netmiko>=1.0,<2.0
+netmiko>=4.4,<5.0
+jinja2>=3.1,<4.0
+nats-py>=2.10,<3.0

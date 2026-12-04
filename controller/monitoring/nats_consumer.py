@@ -1,6 +1,7 @@
 """Consume normalized telemetry events from NATS."""
 
 import asyncio
+import json
 import threading
 
 import nats
@@ -8,6 +9,7 @@ import nats
 from controller.monitoring.events import (
     format_probe_endpoint,
     normalize_interface_event,
+    normalize_config_event,
     normalize_probe_event,
 )
 from controller.monitoring.gatekeeper import Gatekeeper
@@ -47,6 +49,7 @@ class NatsTelemetryConsumer:
         try:
             await connection.subscribe("telemetry.probes", cb=self._probe_handler)
             await connection.subscribe("telemetry.interfaces", cb=self._interface_handler)
+            await connection.subscribe("telemetry.config", cb=self._config_handler)
             await connection.flush()
             while True:
                 await asyncio.sleep(1)
@@ -61,6 +64,20 @@ class NatsTelemetryConsumer:
         """Normalize and evaluate one interface event."""
         await self._handle(normalize_interface_event(message.data))
 
+    async def _config_handler(self, message) -> None:
+        """Normalize and evaluate one configuration status event."""
+        event = json.loads(message.data)
+        if event.get("status") == "error":
+            print(
+                f"broker config {event.get('device', 'unknown')}: "
+                f"check failed - {event.get('error', 'unknown error')}",
+                flush=True,
+            )
+            return
+        signal = normalize_config_event(event)
+        if signal is not None:
+            await self._handle(signal)
+
     async def _handle(self, signal) -> None:
         loss = f"{signal.packet_loss_pct:g}%" if signal.packet_loss_pct is not None else "n/a"
         rtt = f"{signal.rtt_ms:g}ms" if signal.rtt_ms is not None else "n/a"
@@ -73,4 +90,4 @@ class NatsTelemetryConsumer:
             print(f"broker {signal.source} {scope}: loss={loss}, rtt={rtt}", flush=True)
         decision = self.gatekeeper.evaluate(signal)
         if self.on_decision is not None:
-            self.on_decision(decision)
+            await asyncio.to_thread(self.on_decision, decision)

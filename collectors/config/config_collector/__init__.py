@@ -1,0 +1,1 @@
+"""Standalone configuration-drift polling collector."""

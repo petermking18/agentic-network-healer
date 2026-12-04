@@ -63,7 +63,7 @@ Live integration tests require a running Containerlab network. Set `RUN_LIVE_INT
 After network and services are running:
 
 1. Induce config drift:
-   Sets R2's `eth2` interface's OSPF cost to `1000`. The running controller should detect and remediate it.
+   Sets R2's `eth2` interface's OSPF cost to `1000`. The configuration collector should report the drift and the controller should remediate it.
 
    ```bash
    python -m scripts.scenarios.induce_config_drift

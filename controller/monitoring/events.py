@@ -59,6 +59,27 @@ def normalize_interface_event(payload: Any) -> HealthSignal:
     )
 
 
+def normalize_config_event(payload: Any) -> HealthSignal | None:
+    """Convert a config status event into a drift or recovery signal."""
+    event = _load_payload(payload)
+    status = event.get("status")
+    if status == "error":
+        return None
+    if status not in {"drift", "in_sync"}:
+        raise ValueError(f"Unsupported configuration status: {status}")
+    device = event.get("device")
+    if not isinstance(device, str) or not device:
+        raise ValueError("Config status event must include a device name")
+    drift = event.get("config_drift") if status == "drift" else None
+    if status == "drift" and not isinstance(drift, str):
+        raise ValueError("Drift event must include a config_drift string")
+    return HealthSignal(
+        source="reconciliation",
+        device=device,
+        config_drift=drift or None,
+    )
+
+
 def map_probe_scope(source: str, target: str) -> tuple[str, str | None]:
     """Map a topology host probe to its source edge and target IP scope."""
     if source in {"h1a", "h1b"}:

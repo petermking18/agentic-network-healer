@@ -42,6 +42,23 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  collector-config:
+    build:
+      context: ./collectors/config
+      dockerfile: Dockerfile
+    network_mode: host
+    volumes:
+      - ./network:/app/network:ro
+    environment:
+      NATS_URL: nats://127.0.0.1:4222
+      NETWORK_DIR: /app/network
+      CONFIG_POLL_INTERVAL: ${CONFIG_POLL_INTERVAL:-15}
+      CONFIG_DEVICES: ${CONFIG_DEVICES:-}
+    depends_on:
+      broker:
+        condition: service_healthy
+    restart: unless-stopped
+
   controller:
     build:
       context: ./controller
@@ -56,8 +73,4 @@ services:
     depends_on:
       broker:
         condition: service_healthy
-      collector-gnmic:
-        condition: service_started
-      collector-icmp:
-        condition: service_started
     restart: unless-stopped

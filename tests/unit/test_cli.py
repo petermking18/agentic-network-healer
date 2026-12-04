@@ -5,8 +5,8 @@ import pytest
 from controller import cli
 
 
-def test_cli_runs_controller_with_overrides(monkeypatch):
-    """Start polling and telemetry with configured tuning values."""
+def test_cli_runs_event_driven_controller_with_overrides(monkeypatch):
+    """Start event-driven monitoring with configured thresholds and broker URL."""
     nr = SimpleNamespace(config=SimpleNamespace(runner=SimpleNamespace(options={})))
     monkeypatch.setattr(cli, "create_nornir", lambda workers: nr)
     calls = {}
@@ -28,16 +28,14 @@ def test_cli_runs_controller_with_overrides(monkeypatch):
     monkeypatch.setattr(
         cli,
         "run_monitor",
-        lambda nornir, **kwargs: calls.update(nornir=nornir, **kwargs),
+        lambda **kwargs: calls.update(**kwargs),
     )
     monkeypatch.setattr(
         "sys.argv",
         [
             "controller",
-            "--devices", "R1", "R2",
             "--workers", "4",
             "--agent-model", "test:model",
-            "--poll-interval", "12",
             "--nats-url", "nats://broker:4222",
             "--cooldown", "60",
             "--loss-threshold", "3",
@@ -54,15 +52,13 @@ def test_cli_runs_controller_with_overrides(monkeypatch):
         "rtt_threshold_ms": 40.0,
         "cooldown_seconds": 60.0,
     }
-    assert calls["nornir"] is nr
-    assert calls["devices"] == ["R1", "R2"]
-    assert calls["poll_interval"] == 12.0
+    assert calls["agent"] is not None
     assert calls["nats_url"] == "nats://broker:4222"
 
 
 def test_cli_rejects_removed_mode_flags():
     """Keep monitor and mutation modes out of the controller CLI."""
-    for mode_flag in ("--apply", "--monitor", "--agent", "--telemetry"):
+    for mode_flag in ("--apply", "--monitor", "--agent", "--telemetry", "--poll-interval", "--devices"):
         with pytest.raises(SystemExit) as error:
             cli.build_parser().parse_args([mode_flag])
         assert error.value.code == 2
