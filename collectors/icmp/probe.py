@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from netmiko import ConnectHandler
 
 
+PING_IDENTIFIER = 4242
+
+
 @dataclass(frozen=True)
 class ProbeResult:
     """Represent packet-loss and RTT measurements from one ping."""
@@ -42,7 +45,7 @@ def run_host_ping_probe(
     username: str = "admin",
     password: str = "admin",
 ) -> ProbeResult:
-    """Run a ping from a Containerlab host and return its measurements."""
+    """Run a flow-pinned ping from a Containerlab host and return its measurements."""
     if count < 1:
         raise ValueError("Ping count must be at least 1")
 
@@ -55,7 +58,7 @@ def run_host_ping_probe(
     try:
         ping_timeout = 2
         command_output = connection.send_command(
-            f"ping -c {count} -W {ping_timeout} {target}",
+            f"ping -e {PING_IDENTIFIER} -c {count} -W {ping_timeout} {target}",
             read_timeout=count * ping_timeout + 5,
         )
     finally:

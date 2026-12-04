@@ -45,6 +45,7 @@ class Gatekeeper:
         packet_loss_threshold_pct: float = 5.0,
         rtt_threshold_ms: float = 50.0,
         cooldown_seconds: float = 300.0,
+        recovery_samples: int = 3,
         clock=monotonic,
     ) -> None:
         """Configure health thresholds, cooldown, and clock."""
@@ -54,23 +55,33 @@ class Gatekeeper:
             raise ValueError("RTT threshold cannot be negative")
         if cooldown_seconds < 0:
             raise ValueError("Cooldown cannot be negative")
+        if recovery_samples < 1:
+            raise ValueError("Recovery sample count must be at least one")
 
         self.packet_loss_threshold_pct = packet_loss_threshold_pct
         self.rtt_threshold_ms = rtt_threshold_ms
         self.cooldown_seconds = cooldown_seconds
+        self.recovery_samples = recovery_samples
         self.clock = clock
 
-        self._last_alert: dict[tuple[str, str, str], float] = {}
+        self._last_alert: dict[tuple[str, str, str, str], float] = {}
         """Most recent alert time for each signal key."""
 
-        self._active: set[tuple[str, str, str]] = set()
+        self._active: set[tuple[str, str, str, str]] = set()
         """Signal keys currently in an anomalous state."""
+
+        self._healthy_samples: dict[tuple[str, str, str, str], int] = {}
+        """Consecutive healthy observations for active signal keys."""
 
     def evaluate(self, signal: HealthSignal) -> GatekeeperDecision:
         """Evaluate a signal against thresholds and cooldown policy."""
         
-        # Unique key for signal (source, device, )
-        key = (signal.source, signal.device, signal.interface or "*")
+        key = (
+            signal.source,
+            signal.device,
+            signal.interface or "*",
+            signal.source_host or signal.source_ip or "*",
+        )
 
         reasons: list[str] = []
         if signal.packet_loss_pct is not None and signal.packet_loss_pct > self.packet_loss_threshold_pct:
@@ -81,13 +92,23 @@ class Gatekeeper:
             reasons.append("configuration drift")
 
         if not reasons:
-            was_active = key in self._active
-            self._active.discard(key)
-            if was_active:
+            if key in self._active:
+                healthy_samples = self._healthy_samples.get(key, 0) + 1
+                if healthy_samples < self.recovery_samples:
+                    self._healthy_samples[key] = healthy_samples
+                    return GatekeeperDecision(
+                        "none",
+                        f"Recovery pending ({healthy_samples}/{self.recovery_samples})",
+                        signal,
+                    )
+
+                self._active.discard(key)
+                self._healthy_samples.pop(key, None)
                 return GatekeeperDecision("recovery", "Anomaly cleared", signal)
             return GatekeeperDecision("none", "Within thresholds", signal)
 
         self._active.add(key)
+        self._healthy_samples.pop(key, None)
         now = self.clock()
         last_alert = self._last_alert.get(key)
         if last_alert is not None and now - last_alert < self.cooldown_seconds:

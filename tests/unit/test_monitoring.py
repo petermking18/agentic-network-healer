@@ -134,8 +134,55 @@ def test_recovery_clears_active_anomaly():
     gatekeeper = Gatekeeper()
     assert gatekeeper.evaluate(HealthSignal("probe", "h1a", packet_loss_pct=10)).action == "invoke-agent"
 
-    decision = gatekeeper.evaluate(HealthSignal("probe", "h1a", packet_loss_pct=0))
+    healthy_signal = HealthSignal("probe", "h1a", packet_loss_pct=0)
+    assert gatekeeper.evaluate(healthy_signal).action == "none"
+    assert gatekeeper.evaluate(healthy_signal).action == "none"
+    decision = gatekeeper.evaluate(healthy_signal)
     assert decision.action == "recovery"
+
+
+def test_anomaly_resets_consecutive_recovery_samples():
+    gatekeeper = Gatekeeper()
+    degraded = HealthSignal("probe", "h1a", packet_loss_pct=10)
+    healthy = HealthSignal("probe", "h1a", packet_loss_pct=0)
+
+    assert gatekeeper.evaluate(degraded).action == "invoke-agent"
+    assert gatekeeper.evaluate(healthy).action == "none"
+    assert gatekeeper.evaluate(degraded).action == "none"
+    assert gatekeeper.evaluate(healthy).action == "none"
+    assert gatekeeper.evaluate(healthy).action == "none"
+    assert gatekeeper.evaluate(healthy).action == "recovery"
+
+
+def test_probe_recovery_is_scoped_to_source_host():
+    gatekeeper = Gatekeeper()
+    degraded_h1b = HealthSignal(
+        "probe",
+        "R1",
+        "10.0.33.31",
+        packet_loss_pct=60,
+        source_host="h1b",
+    )
+    healthy_h1a = HealthSignal(
+        "probe",
+        "R1",
+        "10.0.33.31",
+        packet_loss_pct=0,
+        source_host="h1a",
+    )
+    recovered_h1b = HealthSignal(
+        "probe",
+        "R1",
+        "10.0.33.31",
+        packet_loss_pct=0,
+        source_host="h1b",
+    )
+
+    assert gatekeeper.evaluate(degraded_h1b).action == "invoke-agent"
+    assert gatekeeper.evaluate(healthy_h1a).action == "none"
+    assert gatekeeper.evaluate(recovered_h1b).action == "none"
+    assert gatekeeper.evaluate(recovered_h1b).action == "none"
+    assert gatekeeper.evaluate(recovered_h1b).action == "recovery"
 
 
 def test_cooldown_suppresses_repeat_but_not_new_scope():
@@ -187,7 +234,7 @@ def test_host_ping_probe_runs_ssh_command(monkeypatch):
 
     assert calls["handler"]["host"] == "clab-network-h1a"
     assert calls["handler"]["username"] == "admin"
-    assert calls["command"] == "ping -c 5 -W 2 10.0.33.31"
+    assert calls["command"] == "ping -e 4242 -c 5 -W 2 10.0.33.31"
     assert calls["read_timeout"] == 15
     assert calls["disconnected"] is True
     assert result.packet_loss_pct == 0
@@ -365,6 +412,8 @@ def test_normalize_config_status_events_into_drift_and_recovery():
     clean = normalize_config_event({"device": "R1", "status": "in_sync"})
     failed = normalize_config_event({"device": "R1", "status": "error", "error": "timeout"})
 
+    assert drift is not None
+    assert clean is not None
     assert drift.source == "reconciliation"
     assert drift.config_drift == "missing OSPF cost"
     assert clean.source == "reconciliation"
