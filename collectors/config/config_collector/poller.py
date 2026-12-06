@@ -4,12 +4,18 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
+from types import SimpleNamespace
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from nornir import InitNornir
 from nornir.core import Nornir
 from nornir.core.task import Result, Task
+from shared.ospf_overrides import (
+    load_ospf_overrides,
+    resolve_host_data,
+    transitioning_ospf_interfaces,
+)
 
 
 def _default_network_dir() -> Path:
@@ -49,12 +55,19 @@ def render_desired(task: Task) -> str:
     network_dir = Path(os.getenv("NETWORK_DIR", DEFAULT_NETWORK_DIR))
     template_prefix = task.host.get("template_prefix")
     template_name = f"{template_prefix}-{task.host.data['role']}.j2"
+    render_host = SimpleNamespace(
+        data=resolve_host_data(
+            task.host.name,
+            task.host.data,
+            load_ospf_overrides(),
+        )
+    )
     environment = Environment(
         loader=FileSystemLoader(str(network_dir / "templates")),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
     )
-    return environment.get_template(template_name).render(host=task.host)
+    return environment.get_template(template_name).render(host=render_host)
 
 
 def _send_commands(task: Task, commands: list[str], read_timeout: int = 30) -> str:
@@ -89,7 +102,11 @@ def _eos_interface_blocks(config: str) -> dict[str, set[str]]:
     return blocks
 
 
-def _eos_missing_lines(rendered: str, running_config: str) -> list[str]:
+def _eos_missing_lines(
+    rendered: str,
+    running_config: str,
+    ignore_ospf_cost_interfaces: set[str] | None = None,
+) -> list[str]:
     """Return desired EOS lines missing from the running configuration."""
     ignored = {"lldp run", "ip routing", "exit", "switchport mode access", "no shutdown"}
     desired_blocks = _eos_interface_blocks(rendered)
@@ -98,9 +115,15 @@ def _eos_missing_lines(rendered: str, running_config: str) -> list[str]:
 
     for interface, desired_lines in desired_blocks.items():
         running_lines = running_blocks.get(interface, set())
+        logical_interface = f"eth{interface.rsplit('ethernet', 1)[-1]}"
         missing.extend(
             line for line in desired_lines
-            if line not in ignored and line not in running_lines
+            if line not in ignored
+            and line not in running_lines
+            and not (
+                logical_interface in (ignore_ospf_cost_interfaces or set())
+                and line.startswith("ip ospf cost ")
+            )
         )
 
     running_flat = {
@@ -151,7 +174,11 @@ def _srl_has_ospf_metric(running_config: str, desired_line: str) -> bool:
     return False
 
 
-def _srl_missing_lines(rendered: str, running_config: str) -> list[str]:
+def _srl_missing_lines(
+    rendered: str,
+    running_config: str,
+    ignore_ospf_cost_interfaces: set[str] | None = None,
+) -> list[str]:
     """Return desired SR Linux commands missing from the running configuration."""
     running = running_config.lower()
     missing: list[str] = []
@@ -163,6 +190,12 @@ def _srl_missing_lines(rendered: str, running_config: str) -> list[str]:
             if normalized.rsplit("address ", 1)[-1] not in running:
                 missing.append(normalized)
         elif " metric " in normalized:
+            interface_match = re.search(r" interface ethernet-1/(\d+)\.0 metric ", normalized)
+            if (
+                interface_match
+                and f"eth{interface_match.group(1)}" in (ignore_ospf_cost_interfaces or set())
+            ):
+                continue
             if not _srl_has_ospf_metric(running_config, normalized):
                 missing.append(normalized)
         elif " router-id " in normalized:
@@ -175,18 +208,21 @@ def _srl_missing_lines(rendered: str, running_config: str) -> list[str]:
 def check_config_diff(task: Task) -> Result:
     """Compare one device's running state with the rendered desired state."""
     rendered = render_desired(task)
+    transitions = transitioning_ospf_interfaces(
+        load_ospf_overrides(), task.host.name
+    )
     deployment: dict[str, Any] = task.host.get("deployment", {})
     try:
         if task.host.platform == "eos":
             running = _send_commands(task, ["enable", "show running-config"])
-            missing = _eos_missing_lines(rendered, running)
+            missing = _eos_missing_lines(rendered, running, transitions)
         elif task.host.platform == "srlinux":
             running = _send_commands(
                 task,
                 ["environment cli-engine type advanced", "info from running"],
                 deployment.get("read_timeout", 15),
             )
-            missing = _srl_missing_lines(rendered, running)
+            missing = _srl_missing_lines(rendered, running, transitions)
         else:
             raise ValueError(f"Unsupported network platform: {task.host.platform}")
         diff = "\n".join(f"- {line}" for line in missing)

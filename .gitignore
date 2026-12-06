@@ -5,6 +5,7 @@ images/*
 planning/*
 network/clab-network/*
 logs/*
+state/
 
 AGENTS.md
 __pycache__/

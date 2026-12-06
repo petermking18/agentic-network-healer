@@ -130,6 +130,67 @@ def test_monitor_invokes_agent_for_actionable_config_event(monkeypatch):
     assert consumer_options["stopped"] is True
 
 
+def test_monitor_routes_probe_alert_and_healthy_follow_up_to_traffic_agent(monkeypatch):
+    """Invoke traffic remediation on alerts and recovery checks on later probes."""
+    calls = []
+
+    class RecordingTrafficAgent:
+        """Record traffic incidents and follow-up probe observations."""
+
+        def invoke(self, signal):
+            """Record one actionable probe alert."""
+            calls.append(("invoke", signal))
+            return "steered and verified"
+
+        def on_probe(self, signal):
+            """Record one healthy follow-up signal."""
+            calls.append(("retest", signal))
+            return "original path retested"
+
+    class FakeConsumer:
+        """Deliver one alert and one healthy probe through the monitor callback."""
+
+        def __init__(self, gatekeeper, url, on_decision):
+            self.on_decision = on_decision
+
+        def start(self):
+            signal = HealthSignal(
+                "probe",
+                "R1",
+                packet_loss_pct=30.0,
+                source_host="h1a",
+                target_host="h3a",
+                target_ip="10.0.33.31",
+            )
+            self.on_decision(GatekeeperDecision("invoke-agent", "packet loss 30%", signal))
+            healthy = HealthSignal(
+                "probe",
+                "R1",
+                packet_loss_pct=0.0,
+                source_host="h1a",
+                target_host="h3a",
+                target_ip="10.0.33.31",
+            )
+            self.on_decision(GatekeeperDecision("recovery", "Anomaly cleared", healthy))
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr("controller.monitoring.nats_consumer.NatsTelemetryConsumer", FakeConsumer)
+    monkeypatch.setattr(
+        "controller.monitoring.runner.sleep",
+        lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
+    run_monitor(
+        gatekeeper=Gatekeeper(),
+        nats_url="nats://broker:4222",
+        traffic_agent=RecordingTrafficAgent(),
+    )
+
+    assert [kind for kind, _ in calls] == ["invoke", "retest"]
+
+
 def test_recovery_clears_active_anomaly():
     gatekeeper = Gatekeeper()
     assert gatekeeper.evaluate(HealthSignal("probe", "h1a", packet_loss_pct=10)).action == "invoke-agent"
@@ -196,6 +257,34 @@ def test_cooldown_suppresses_repeat_but_not_new_scope():
     assert first.action == "invoke-agent"
     assert repeat.action == "none"
     assert new_scope.action == "invoke-agent"
+
+
+def test_probe_cooldown_suppresses_other_flows_on_same_device():
+    """Coalesce probe alerts from separate flows into one device incident."""
+    gatekeeper = Gatekeeper(cooldown_seconds=300, clock=lambda: 100.0)
+    first_flow = HealthSignal(
+        "probe",
+        "R1",
+        "10.0.33.32",
+        packet_loss_pct=40,
+        source_host="h1a",
+        target_host="h3b",
+    )
+    second_flow = HealthSignal(
+        "probe",
+        "R1",
+        "10.0.33.31",
+        packet_loss_pct=40,
+        source_host="h1b",
+        target_host="h3a",
+    )
+
+    first = gatekeeper.evaluate(first_flow)
+    second = gatekeeper.evaluate(second_flow)
+
+    assert first.action == "invoke-agent"
+    assert second.action == "none"
+    assert "cooldown" in second.reason
 
 
 def test_cooldown_expires():

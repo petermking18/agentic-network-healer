@@ -4,9 +4,14 @@ from nornir.core.task import Result, Task
 
 from controller.adapters.base import DeviceAdapter
 from controller.transports.netmiko import NetmikoSession
+from shared.ospf_overrides import load_ospf_overrides, transitioning_ospf_interfaces
 
 
-def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
+def srl_missing_lines(
+    rendered: str,
+    running_config: str,
+    ignore_ospf_cost_interfaces: set[str] | None = None,
+) -> list[str]:
     """Find desired SR Linux commands missing from running configuration."""
     running = running_config.lower()
     missing: list[str] = []
@@ -21,6 +26,12 @@ def srl_missing_lines(rendered: str, running_config: str) -> list[str]:
             if address not in running:
                 missing.append(normalized)
         elif " metric " in normalized:
+            interface_match = re.search(r" interface ethernet-1/(\d+)\.0 metric ", normalized)
+            if (
+                interface_match
+                and f"eth{interface_match.group(1)}" in (ignore_ospf_cost_interfaces or set())
+            ):
+                continue
             if not _has_srl_ospf_metric(running_config, normalized):
                 missing.append(normalized)
         elif " router-id " in normalized:
@@ -77,7 +88,10 @@ class SRLinuxAdapter(DeviceAdapter):
                     "environment cli-engine type advanced",
                     "info from running",
                 ], deployment.get("read_timeout", 15))
-            missing = srl_missing_lines(rendered, running_config)
+            transitions = transitioning_ospf_interfaces(
+                load_ospf_overrides(), task.host.name
+            )
+            missing = srl_missing_lines(rendered, running_config, transitions)
             diff = "\n".join(f"- {line}" for line in missing)
             return Result(host=task.host, result=diff, changed=bool(diff))
         except Exception as error:

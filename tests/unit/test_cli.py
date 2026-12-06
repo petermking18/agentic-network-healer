@@ -17,6 +17,12 @@ def test_cli_runs_event_driven_controller_with_overrides(monkeypatch):
         def __init__(self, nornir, model_name):
             calls["agent_created"] = (nornir, model_name)
 
+    class FakeTrafficAgent:
+        """Capture the model and Nornir instance used for traffic engineering."""
+
+        def __init__(self, nornir, model_name):
+            calls["traffic_agent_created"] = (nornir, model_name)
+
     class FakeGatekeeper:
         """Capture threshold configuration passed to the gatekeeper."""
 
@@ -24,6 +30,7 @@ def test_cli_runs_event_driven_controller_with_overrides(monkeypatch):
             calls["thresholds"] = kwargs
 
     monkeypatch.setattr(cli, "DriftRemediationAgent", FakeAgent)
+    monkeypatch.setattr(cli, "TrafficEngineeringAgent", FakeTrafficAgent)
     monkeypatch.setattr(cli, "Gatekeeper", FakeGatekeeper)
     monkeypatch.setattr(
         cli,
@@ -47,12 +54,14 @@ def test_cli_runs_event_driven_controller_with_overrides(monkeypatch):
 
     assert nr.config.runner.options["num_workers"] == 4
     assert calls["agent_created"] == (nr, "test:model")
+    assert calls["traffic_agent_created"] == (nr, "test:model")
     assert calls["thresholds"] == {
         "packet_loss_threshold_pct": 3.0,
         "rtt_threshold_ms": 40.0,
         "cooldown_seconds": 60.0,
     }
     assert calls["agent"] is not None
+    assert calls["traffic_agent"] is not None
     assert calls["nats_url"] == "nats://broker:4222"
 
 

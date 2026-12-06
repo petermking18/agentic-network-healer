@@ -7,8 +7,10 @@ from collectors.config.config_collector.poller import (
     _srl_missing_lines,
     build_config_event,
     collect_config_events,
+    render_desired,
 )
 from collectors.config.config_collector.publisher import parse_devices
+from shared.ospf_overrides import resolve_host_data, save_ospf_overrides
 
 
 def test_eos_diff_finds_missing_desired_lines():
@@ -34,6 +36,27 @@ set / network-instance default protocols ospf instance main router-id 2.2.2.2
     assert _srl_missing_lines(rendered, "") == [
         "set / interface ethernet-1/3 subinterface 0 ipv4 address 10.0.12.2/30",
         "set / network-instance default protocols ospf instance main router-id 2.2.2.2",
+    ]
+
+
+def test_config_collector_suppresses_only_transitioning_ospf_cost():
+    """Keep unrelated OSPF drift visible while a runtime override is changing."""
+    eos_rendered = """
+interface Ethernet2
+ ip ospf cost 1000
+exit
+interface Ethernet3
+ ip ospf cost 20
+exit
+"""
+    srl_rendered = """
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/2.0 metric 1000
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20
+"""
+
+    assert _eos_missing_lines(eos_rendered, "", {"eth2"}) == ["ip ospf cost 20"]
+    assert _srl_missing_lines(srl_rendered, "", {"eth2"}) == [
+        "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20"
     ]
 
 
@@ -83,3 +106,60 @@ def test_collect_config_events_distinguishes_drift_clean_and_error():
 def test_parse_devices_accepts_empty_and_comma_separated_values():
     assert parse_devices("") is None
     assert parse_devices("R1, R3") == ["R1", "R3"]
+
+
+def test_ospf_overrides_resolve_active_and_pending_clear_costs(tmp_path):
+    """Render active costs as desired and baseline costs while clearing."""
+    state_path = tmp_path / "ospf-overrides.json"
+    save_ospf_overrides(
+        {
+            "R2": {
+                "eth2": {"baseline_cost": 10, "cost": 1000, "status": "active"}
+            },
+            "R3": {
+                "eth2": {"baseline_cost": 10, "cost": 1000, "status": "pending_clear"}
+            },
+        },
+        state_path,
+    )
+    from shared.ospf_overrides import load_ospf_overrides
+
+    overrides = load_ospf_overrides(state_path)
+    original = {"interfaces": {"eth2": {"ospf_cost": 10}}}
+
+    assert resolve_host_data("R2", original, overrides)["interfaces"]["eth2"]["ospf_cost"] == 1000
+    assert resolve_host_data("R3", original, overrides)["interfaces"]["eth2"]["ospf_cost"] == 10
+    assert original["interfaces"]["eth2"]["ospf_cost"] == 10
+
+
+def test_config_collector_renders_active_ospf_override(tmp_path, monkeypatch):
+    """Treat a temporary steering cost as desired configuration."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from shared.ospf_overrides import save_ospf_overrides
+
+    override_path = tmp_path / "overrides.json"
+    save_ospf_overrides(
+        {"R2": {"eth2": {"baseline_cost": 10, "cost": 1000, "status": "active"}}},
+        override_path,
+    )
+    monkeypatch.setenv("OSPF_OVERRIDES_FILE", str(override_path))
+    network_dir = Path(__file__).resolve().parents[2] / "network"
+    monkeypatch.setenv("NETWORK_DIR", str(network_dir))
+    host_data = {
+        "role": "router",
+        "router_id": "2.2.2.2",
+        "ospf_area": "0.0.0.0",
+        "interfaces": {"eth2": {"ip": "10.0.23.1/30", "ospf_cost": 10}},
+    }
+    host = SimpleNamespace(
+        name="R2",
+        data=host_data,
+        get=lambda key, default=None: {"template_prefix": "srlinux"}.get(key, default),
+    )
+
+    rendered = render_desired(SimpleNamespace(host=host))
+
+    assert "interface ethernet-1/2.0 metric 1000" in rendered
+    assert host_data["interfaces"]["eth2"]["ospf_cost"] == 10

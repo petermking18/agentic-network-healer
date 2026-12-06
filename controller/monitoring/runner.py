@@ -1,5 +1,6 @@
 import logging
 import os
+from threading import Lock
 from time import sleep
 
 from controller.monitoring.gatekeeper import Gatekeeper
@@ -46,18 +47,38 @@ def run_monitor(
     gatekeeper: Gatekeeper,
     agent=None,
     nats_url: str | None = None,
+    traffic_agent=None,
 ) -> None:
-    """Consume broker events and remediate actionable configuration drift."""
+    """Consume broker events and dispatch drift or traffic-engineering work."""
     if not nats_url:
         raise ValueError("NATS URL is required for event-driven monitoring")
 
     from controller.monitoring.nats_consumer import NatsTelemetryConsumer
-
+    agent_lock = Lock()
     def handle_decision(decision) -> None:
-        """Log one gatekeeper decision and invoke drift remediation when selected."""
+        """Log a decision and dispatch its remediation or recovery check."""
         _log_gatekeeper_decision(decision)
         signal = decision.signal
         device = signal.device if signal is not None else "unknown"
+        if signal is not None and signal.source == "probe" and traffic_agent is not None:
+            try:
+                with agent_lock:
+                    if decision.action == "invoke-agent":
+                        logger.info("traffic agent invocation started device=%s", device)
+                        traffic_agent.invoke(signal)
+                        logger.info("traffic agent invocation completed device=%s", device)
+                    elif decision.action == "recovery":
+                        report = traffic_agent.on_probe(signal)
+                        if report:
+                            logger.info("traffic recovery check device=%s report=%s", device, report)
+            except Exception as error:
+                logger.exception(
+                    "traffic agent operation failed device=%s error_type=%s",
+                    device,
+                    type(error).__name__,
+                )
+            return
+
         if (
             decision.action == "invoke-agent"
             and signal is not None
@@ -65,9 +86,10 @@ def run_monitor(
             and agent is not None
         ):
             try:
-                logger.info("agent invocation started device=%s", device)
-                report = agent.invoke(signal)
-                logger.info("agent invocation completed device=%s report=%s", device, report)
+                with agent_lock:
+                    logger.info("agent invocation started device=%s", device)
+                    report = agent.invoke(signal)
+                    logger.info("agent invocation completed device=%s report=%s", device, report)
             except Exception as error:
                 logger.exception(
                     "agent invocation failed device=%s error_type=%s",

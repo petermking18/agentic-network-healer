@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from types import SimpleNamespace
 import time
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -7,6 +8,7 @@ from nornir.core.task import Result, Task
 from controller.adapters import get_adapter
 from controller.nornir import NETWORK_DIR
 from controller.validation.ospf import validate_ospf_cost
+from shared.ospf_overrides import load_ospf_overrides, resolve_host_data
 
 
 TEMPLATES_DIR = NETWORK_DIR / "templates"
@@ -27,12 +29,19 @@ def render_desired(task: Task) -> Result:
     """Render the desired configuration for a device."""
     template_prefix = task.host.get("template_prefix")
     template_name = f"{template_prefix}-{task.host.data['role']}.j2"
+    render_host = SimpleNamespace(
+        data=resolve_host_data(
+            task.host.name,
+            task.host.data,
+            load_ospf_overrides(),
+        )
+    )
     environment = Environment(
         loader=FileSystemLoader(str(TEMPLATES_DIR)),
         undefined=StrictUndefined,
         keep_trailing_newline=True,
     )
-    rendered = environment.get_template(template_name).render(host=task.host)
+    rendered = environment.get_template(template_name).render(host=render_host)
     return Result(host=task.host, result=rendered, changed=False)
 
 
