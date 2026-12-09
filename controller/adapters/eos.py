@@ -67,13 +67,19 @@ def eos_missing_lines(
 class EOSAdapter(DeviceAdapter):
     """Execute reconciliation commands on Arista EOS devices."""
 
-    def check_config_diff(self, task: Task, rendered: str) -> Result:
+    def check_config_diff(
+        self,
+        task: Task,
+        rendered: str,
+        overrides: dict | None = None,
+    ) -> Result:
         """Compare rendered configuration with EOS running state."""
         try:
             with NetmikoSession(task) as session:
                 running_config = session.send_commands(["enable", "show running-config"])
             transitions = transitioning_ospf_interfaces(
-                load_ospf_overrides(), task.host.name
+                load_ospf_overrides() if overrides is None else overrides,
+                task.host.name,
             )
             missing = eos_missing_lines(rendered, running_config, transitions)
             diff = "\n".join(f"- {line}" for line in missing)

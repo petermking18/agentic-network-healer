@@ -50,16 +50,20 @@ def create_nornir(
     )
 
 
-def render_desired(task: Task) -> str:
+def render_desired(
+    task: Task,
+    overrides: dict[str, Any] | None = None,
+) -> str:
     """Render the intended configuration for one inventoried device."""
     network_dir = Path(os.getenv("NETWORK_DIR", DEFAULT_NETWORK_DIR))
     template_prefix = task.host.get("template_prefix")
     template_name = f"{template_prefix}-{task.host.data['role']}.j2"
+    resolved_overrides = load_ospf_overrides() if overrides is None else overrides
     render_host = SimpleNamespace(
         data=resolve_host_data(
             task.host.name,
             task.host.data,
-            load_ospf_overrides(),
+            resolved_overrides,
         )
     )
     environment = Environment(
@@ -207,10 +211,9 @@ def _srl_missing_lines(
 
 def check_config_diff(task: Task) -> Result:
     """Compare one device's running state with the rendered desired state."""
-    rendered = render_desired(task)
-    transitions = transitioning_ospf_interfaces(
-        load_ospf_overrides(), task.host.name
-    )
+    overrides = load_ospf_overrides()
+    rendered = render_desired(task, overrides)
+    transitions = transitioning_ospf_interfaces(overrides, task.host.name)
     deployment: dict[str, Any] = task.host.get("deployment", {})
     try:
         if task.host.platform == "eos":

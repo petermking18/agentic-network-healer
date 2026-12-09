@@ -79,7 +79,12 @@ def _has_srl_ospf_metric(running_config: str, desired_line: str) -> bool:
 class SRLinuxAdapter(DeviceAdapter):
     """Execute reconciliation commands on Nokia SR Linux devices."""
 
-    def check_config_diff(self, task: Task, rendered: str) -> Result:
+    def check_config_diff(
+        self,
+        task: Task,
+        rendered: str,
+        overrides: dict | None = None,
+    ) -> Result:
         """Compare rendered configuration with SR Linux running state."""
         try:
             deployment = task.host.get("deployment")
@@ -89,7 +94,8 @@ class SRLinuxAdapter(DeviceAdapter):
                     "info from running",
                 ], deployment.get("read_timeout", 15))
             transitions = transitioning_ospf_interfaces(
-                load_ospf_overrides(), task.host.name
+                    load_ospf_overrides() if overrides is None else overrides,
+                    task.host.name,
             )
             missing = srl_missing_lines(rendered, running_config, transitions)
             diff = "\n".join(f"- {line}" for line in missing)

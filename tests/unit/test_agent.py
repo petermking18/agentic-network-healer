@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from typing import cast
 
 from nornir.core import Nornir
+from langgraph.errors import GraphRecursionError
 
 from controller.agent import DriftRemediationAgent
 from controller.monitoring.gatekeeper import HealthSignal
@@ -99,7 +100,7 @@ def test_traffic_agent_dispatches_generic_link_tools(tmp_path):
         """Simulate a model selecting the bounded tools."""
 
         def invoke(self, request, config):
-            assert config == {"recursion_limit": 8}
+            assert config == {"recursion_limit": 9}
             content = request["messages"][0]["content"]
             assert "h1a to h3a" in content
             assert operations.tools.inspect_links() == "links inspected"
@@ -144,3 +145,30 @@ def test_traffic_agent_does_not_add_programmatic_fallback(tmp_path):
     )
 
     assert operations.invoke(signal) == "No change supported by evidence."
+
+
+def test_traffic_agent_reports_recursion_exhaustion_without_claiming_success():
+    """Convert a bounded graph exhaustion into an explicit incomplete report."""
+    nr = cast(Nornir, SimpleNamespace(inventory=SimpleNamespace(hosts={})))
+
+    class ExhaustedAgent:
+        """Simulate the LangGraph step budget being reached."""
+
+        def invoke(self, request, config):
+            """Raise the same exception as an exhausted LangGraph agent."""
+            raise GraphRecursionError("recursion limit reached")
+
+    operations = TrafficEngineeringAgent(nr, agent=ExhaustedAgent())
+    signal = HealthSignal(
+        source="probe",
+        device="R1",
+        packet_loss_pct=30.0,
+        source_host="h1a",
+        target_host="h3a",
+        target_ip="10.0.33.31",
+    )
+
+    report = operations.invoke(signal)
+
+    assert "stopped at the configured graph step limit" in report
+    assert "no success is claimed" in report

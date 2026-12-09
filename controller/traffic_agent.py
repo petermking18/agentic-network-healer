@@ -2,8 +2,13 @@
 
 from threading import Lock
 
+from langgraph.errors import GraphRecursionError
+
 from controller.monitoring.gatekeeper import HealthSignal
 from controller.tools.traffic_engineering import TrafficEngineeringTools
+
+MAX_TOOL_CALLS = 12
+GRAPH_RECURSION_LIMIT = (2 * MAX_TOOL_CALLS) + 1
 
 
 class TrafficEngineeringAgent:
@@ -19,6 +24,7 @@ class TrafficEngineeringAgent:
 
         try:
             from langchain.agents import create_agent
+            from langchain.agents.middleware import ToolCallLimitMiddleware
             from langchain.chat_models import init_chat_model
             from langchain_core.tools import tool
         except ImportError as error:
@@ -33,20 +39,28 @@ class TrafficEngineeringAgent:
                 tool(self.tools.set_ospf_interface_cost),
                 tool(self.tools.verify_end_to_end_path),
             ],
+            middleware=[
+                ToolCallLimitMiddleware(
+                    run_limit=MAX_TOOL_CALLS,
+                    exit_behavior="end",
+                )
+            ],
             system_prompt=(
-                "Diagnose probe incidents using the supplied link evidence. Inspect "
-                "before changing OSPF costs; choose interfaces and cost changes from "
-                "evidence, without assuming a fixed route or device pair. Verify "
-                "end-to-end traffic after changes and use traceroute as evidence. "
-                "Never invent device commands or claim success without verification. "
-                "If evidence is ambiguous, explain why you made no change."
+                "Diagnose probe incidents using the supplied link evidence. Call "
+                "inspect_links at most once, then choose evidence-supported OSPF "
+                "cost changes without assuming a fixed route or device pair. Never "
+                "retry a tool that returns an error; stop and explain the blocker. "
+                "After changes, call verify_end_to_end_path once, then stop. Make no "
+                "more than four tool calls total. Never claim success without "
+                "verification; if evidence is ambiguous, make no change."
             ),
         )
+        self._graph_recursion_error = GraphRecursionError
 
     def invoke(self, signal: HealthSignal, recovery: bool = False) -> str:
         """Ask the agent to investigate an alert or reconsider a recovered path."""
         with self._invoke_lock:
-            self.tools.begin(signal)
+            self.tools.begin(signal, recovery=recovery)
             incident = (
                 f"Probe: {signal.source_host} to {signal.target_host} ({signal.target_ip}), "
                 f"loss={signal.packet_loss_pct}, RTT={signal.rtt_ms}ms."
@@ -57,17 +71,25 @@ class TrafficEngineeringAgent:
                 if recovery
                 else "Investigate and remediate only when the evidence supports it."
             )
-            response = self.agent.invoke(
-                {
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": f"{incident} {instruction}",
-                        }
-                    ]
-                },
-                config={"recursion_limit": 8},
-            )
+            try:
+                response = self.agent.invoke(
+                    {
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": f"{incident} {instruction}",
+                            }
+                        ]
+                    },
+                    config={"recursion_limit": GRAPH_RECURSION_LIMIT},
+                )
+            except Exception as error:
+                if not isinstance(error, GraphRecursionError):
+                    raise
+                return (
+                    "Traffic investigation stopped at the configured graph step limit without "
+                    "confirmed remediation; no success is claimed."
+                )
             messages = response.get("messages", [])
             for message in reversed(messages):
                 content = getattr(message, "content", None)

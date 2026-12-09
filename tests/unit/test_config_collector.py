@@ -9,6 +9,7 @@ from collectors.config.config_collector.poller import (
     _eos_missing_lines,
     _srl_missing_lines,
     build_config_event,
+    check_config_diff,
     collect_config_events,
     render_desired,
 )
@@ -66,6 +67,59 @@ set / network-instance default protocols ospf instance main area 0.0.0.0 interfa
     assert _srl_missing_lines(srl_rendered, "", {"eth2"}) == [
         "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20"
     ]
+
+
+def test_config_collector_uses_one_override_snapshot_during_transition(monkeypatch):
+    """Avoid false drift when an override changes state during a config poll."""
+    overrides = {
+        "R4": {
+            "eth3": {
+                "baseline_cost": 10,
+                "cost": 1000,
+                "status": "pending_clear",
+            }
+        }
+    }
+    load_calls = []
+
+    def load_overrides():
+        """Return pending state once, then simulate its removal mid-poll."""
+        load_calls.append(None)
+        return overrides if len(load_calls) == 1 else {}
+
+    host_data = {
+        "role": "router",
+        "router_id": "4.4.4.4",
+        "ospf_area": "0.0.0.0",
+        "interfaces": {
+            "eth2": {"ip": "10.0.34.1/30", "ospf_cost": 10},
+            "eth3": {"ip": "10.0.14.2/30", "ospf_cost": 10},
+        },
+    }
+    host = SimpleNamespace(
+        name="R4",
+        platform="srlinux",
+        data=host_data,
+        get=lambda key, default=None: {"template_prefix": "srlinux"}.get(key, default),
+    )
+
+    monkeypatch.setattr(
+        "collectors.config.config_collector.poller.load_ospf_overrides",
+        load_overrides,
+    )
+    monkeypatch.setattr(
+        "collectors.config.config_collector.poller._send_commands",
+        lambda *args, **kwargs: "running config",
+    )
+    monkeypatch.setattr(
+        "collectors.config.config_collector.poller._srl_missing_lines",
+        lambda rendered, running, ignored: ["metric drift"] if "eth3" not in ignored else [],
+    )
+
+    result = check_config_diff(cast(Task, SimpleNamespace(host=host)))
+
+    assert result.result == ""
+    assert len(load_calls) == 1
 
 
 def test_config_events_include_only_status_specific_fields():

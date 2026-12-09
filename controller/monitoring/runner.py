@@ -56,7 +56,6 @@ def run_monitor(
     from controller.monitoring.nats_consumer import NatsTelemetryConsumer
     agent_lock = Lock()
     healthy_override_samples: dict[tuple[str, str], int] = {}
-    startup_recovery_checked: set[tuple[str, str]] = set()
 
     def handle_decision(decision) -> None:
         """Log a decision and dispatch its remediation or recovery check."""
@@ -69,7 +68,6 @@ def run_monitor(
                 with agent_lock:
                     if decision.action == "invoke-agent":
                         healthy_override_samples.pop(flow, None)
-                        startup_recovery_checked.discard(flow)
                         logger.info(
                             "traffic agent invocation started source_host=%s target_host=%s target_ip=%s loss=%s%% rtt_ms=%s",
                             signal.source_host or "unknown",
@@ -88,7 +86,6 @@ def run_monitor(
                         )
                     elif decision.action == "recovery":
                         healthy_override_samples.pop(flow, None)
-                        startup_recovery_checked.add(flow)
                         report = traffic_agent.on_probe(signal)
                         if report:
                             logger.info(
@@ -101,17 +98,15 @@ def run_monitor(
                     elif decision.action == "none":
                         if (
                             decision.reason == "Within thresholds"
-                            and flow not in startup_recovery_checked
                             and traffic_agent.has_overrides_for_probe(signal)
                         ):
                             sample_count = healthy_override_samples.get(flow, 0) + 1
                             if sample_count >= gatekeeper.recovery_samples:
                                 healthy_override_samples.pop(flow, None)
-                                startup_recovery_checked.add(flow)
                                 report = traffic_agent.on_probe(signal)
                                 if report:
                                     logger.info(
-                                        "traffic startup recovery check source_host=%s target_host=%s target_ip=%s report=%s",
+                                        "traffic override recovery check source_host=%s target_host=%s target_ip=%s report=%s",
                                         signal.source_host or "unknown",
                                         signal.target_host or "unknown",
                                         signal.target_ip or "unknown",

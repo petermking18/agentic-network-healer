@@ -201,7 +201,7 @@ def test_monitor_routes_probe_alert_and_healthy_follow_up_to_traffic_agent(monke
 
 
 def test_monitor_rechecks_persisted_overrides_after_restart_hysteresis(monkeypatch):
-    """Reassess persisted steering after stable probes even without in-memory alert state."""
+    """Periodically reassess persisted steering after stable probes."""
     calls = []
 
     class RecordingTrafficAgent:
@@ -212,7 +212,7 @@ def test_monitor_rechecks_persisted_overrides_after_restart_hysteresis(monkeypat
             return signal.source_host == "h1a"
 
         def on_probe(self, signal):
-            """Record one startup recovery review."""
+            """Record one recovery review."""
             calls.append(signal)
             return "override reassessed"
 
@@ -250,8 +250,9 @@ def test_monitor_rechecks_persisted_overrides_after_restart_hysteresis(monkeypat
         traffic_agent=RecordingTrafficAgent(),
     )
 
-    assert len(calls) == 1
+    assert len(calls) == 2
     assert calls[0].source_host == "h1a"
+    assert calls[1].source_host == "h1a"
 
 
 def test_recovery_clears_active_anomaly():

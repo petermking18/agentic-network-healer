@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from types import SimpleNamespace
 import time
+from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from nornir.core.task import Result, Task
@@ -25,15 +26,19 @@ class ReconciliationResult:
     error: str | None = None
 
 
-def render_desired(task: Task) -> Result:
+def render_desired(
+    task: Task,
+    overrides: dict[str, Any] | None = None,
+) -> Result:
     """Render the desired configuration for a device."""
     template_prefix = task.host.get("template_prefix")
     template_name = f"{template_prefix}-{task.host.data['role']}.j2"
+    resolved_overrides = load_ospf_overrides() if overrides is None else overrides
     render_host = SimpleNamespace(
         data=resolve_host_data(
             task.host.name,
             task.host.data,
-            load_ospf_overrides(),
+            resolved_overrides,
         )
     )
     environment = Environment(
@@ -47,11 +52,12 @@ def render_desired(task: Task) -> Result:
 
 def check_config_diff(task: Task) -> Result:
     """Check one device for configuration drift."""
-    rendered = str(render_desired(task).result)
+    overrides = load_ospf_overrides()
+    rendered = str(render_desired(task, overrides).result)
 
     try:
         adapter = get_adapter(task.host.platform)
-        return adapter.check_config_diff(task, rendered)
+        return adapter.check_config_diff(task, rendered, overrides)
     except Exception as error:
         return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
 

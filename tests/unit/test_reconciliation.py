@@ -301,6 +301,65 @@ def test_reconciliation_renders_active_ospf_override(tmp_path, monkeypatch):
     assert host_data["interfaces"]["eth2"]["ospf_cost"] == 10
 
 
+def test_reconciliation_check_uses_one_override_snapshot(monkeypatch):
+    """Share one override snapshot between rendering and vendor diff checks."""
+    overrides = {
+        "R1": {
+            "eth3": {
+                "baseline_cost": 10,
+                "cost": 1000,
+                "status": "pending_apply",
+            }
+        }
+    }
+    load_calls = []
+    adapter_calls = []
+
+    def load_overrides():
+        """Return different state on later reads to expose split snapshots."""
+        load_calls.append(None)
+        return overrides if len(load_calls) == 1 else {}
+
+    class FakeAdapter:
+        """Capture the override state passed to the vendor diff check."""
+
+        def check_config_diff(self, task, rendered, state):
+            """Record the exact state used alongside the rendered config."""
+            del task
+            adapter_calls.append(state)
+            assert "ip ospf cost 1000" in rendered
+            return SimpleNamespace(result="", failed=False)
+
+    host_data = {
+        "role": "router",
+        "router_id": "1.1.1.1",
+        "ospf_area": "0.0.0.0",
+        "interfaces": {
+            "eth3": {
+                "ip": "10.0.14.1/30",
+                "network": "10.0.14.0/30",
+                "ospf_cost": 10,
+            }
+        },
+    }
+    host = SimpleNamespace(
+        name="R1",
+        platform="eos",
+        data=host_data,
+        get=lambda key, default=None: {"template_prefix": "eos"}.get(key, default),
+    )
+    task = cast(Task, SimpleNamespace(host=host))
+
+    monkeypatch.setattr("controller.reconciliation.runner.load_ospf_overrides", load_overrides)
+    monkeypatch.setattr("controller.reconciliation.runner.get_adapter", lambda platform: FakeAdapter())
+
+    result = check_config_diff(task)
+
+    assert result.result == ""
+    assert load_calls == [None]
+    assert adapter_calls == [overrides]
+
+
 @pytest.mark.parametrize("interface,cost", [("eth1", 1000), ("eth2", 0), ("eth2", 65536)])
 def test_validate_ospf_cost_rejects_unsafe_values(interface, cost):
     with pytest.raises(ValueError):

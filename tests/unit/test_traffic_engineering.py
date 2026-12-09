@@ -182,6 +182,29 @@ def test_baseline_cost_reset_stays_pending_until_verification(tmp_path):
     assert load_ospf_overrides(state_path)["R2"]["eth2"]["status"] == "pending_clear"
 
 
+def test_recovery_cannot_clear_another_flows_ospf_override(tmp_path):
+    """Protect an active route override from another flow's recovery check."""
+    nr = FakeNornir()
+    state_path = tmp_path / "overrides.json"
+    previous = {
+        "interface": "eth3",
+        "baseline_cost": 10,
+        "cost": 1000,
+        "status": "active",
+        "source_host": "h1b",
+        "target_ip": "10.0.33.31",
+    }
+    save_ospf_overrides({"R1": {"eth3": previous}}, state_path)
+    tools = TrafficEngineeringTools(nr, state_path=state_path)
+    tools.begin(make_signal(), recovery=True)
+
+    report = tools.set_ospf_interface_cost("R1", "eth3", 10)
+
+    assert report.startswith("ERROR: Recovery cannot clear")
+    assert nr.cost_changes == []
+    assert load_ospf_overrides(state_path)["R1"]["eth3"] == previous
+
+
 def test_ospf_cost_change_rejects_unknown_interface_and_invalid_cost(tmp_path):
     """Reject values outside the inventoried device and cost constraints."""
     tools = TrafficEngineeringTools(FakeNornir(), state_path=tmp_path / "overrides.json")

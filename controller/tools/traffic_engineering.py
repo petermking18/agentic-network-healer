@@ -26,8 +26,9 @@ class TrafficEngineeringTools:
         with (NETWORK_DIR / "endpoints.yaml").open(encoding="utf-8") as endpoints_file:
             self.endpoints = yaml.safe_load(endpoints_file)["hosts"]
         self._signal = None
+        self._recovery = False
 
-    def begin(self, signal) -> None:
+    def begin(self, signal, recovery: bool = False) -> None:
         """Validate and retain the endpoint scope for one probe incident."""
         if signal.source != "probe":
             raise ValueError("Traffic engineering requires a probe alert")
@@ -36,6 +37,7 @@ class TrafficEngineeringTools:
         if self.endpoints[signal.target_host]["ipv4"] != signal.target_ip:
             raise ValueError("Probe target IP does not match the endpoint inventory")
         self._signal = signal
+        self._recovery = recovery
 
     def inspect_links(self) -> str:
         """Probe every inventoried router link and report its peer and OSPF cost."""
@@ -75,6 +77,16 @@ class TrafficEngineeringTools:
         overrides = self._load_overrides()
         previous = overrides.get(device, {}).get(interface)
         if cost == baseline_cost:
+            if self._recovery and previous and previous.get("source_host"):
+                signal = self._signal
+                if signal is None:
+                    return "ERROR: Recovery cannot clear an OSPF override without an active endpoint flow."
+                owns_override = (
+                    previous.get("source_host") == signal.source_host
+                    and previous.get("target_ip") == signal.target_ip
+                )
+                if not owns_override:
+                    return "ERROR: Recovery cannot clear an OSPF override owned by another endpoint flow."
             entry = {**previous, "status": "pending_clear"} if previous else None
         else:
             entry = {
