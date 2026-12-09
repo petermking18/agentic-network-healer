@@ -3,7 +3,7 @@ import json
 
 from controller.monitoring.gatekeeper import Gatekeeper, GatekeeperDecision, HealthSignal
 from controller.monitoring.runner import _log_gatekeeper_decision, run_monitor
-from collectors.icmp.probe import parse_ping_output, run_host_ping_probe
+from shared.probes import parse_ping_output, run_host_ping_probe
 
 
 def test_loss_threshold_is_strict():
@@ -317,7 +317,7 @@ def test_host_ping_probe_runs_ssh_command(monkeypatch):
         calls["handler"] = kwargs
         return FakeConnection()
 
-    monkeypatch.setattr("collectors.icmp.probe.ConnectHandler", fake_connect_handler)
+    monkeypatch.setattr("shared.probes.ConnectHandler", fake_connect_handler)
 
     result = run_host_ping_probe("h1a", "10.0.33.31", count=5)
 
@@ -341,7 +341,7 @@ def test_host_ping_probe_normalizes_list_output(monkeypatch):
             pass
 
     monkeypatch.setattr(
-        "collectors.icmp.probe.ConnectHandler",
+        "shared.probes.ConnectHandler",
         lambda **kwargs: FakeConnection(),
     )
 
@@ -349,6 +349,32 @@ def test_host_ping_probe_normalizes_list_output(monkeypatch):
 
     assert result.packet_loss_pct == 0
     assert result.rtt_ms == 2
+
+
+def test_host_traceroute_runs_numeric_command(monkeypatch):
+    from shared.probes import run_host_traceroute
+
+    calls = {}
+
+    class FakeConnection:
+        """Capture the traceroute command and return stable fake output."""
+
+        def send_command(self, command, read_timeout):
+            """Record one command and return a synthetic hop."""
+            calls["command"] = command
+            calls["read_timeout"] = read_timeout
+            return "1 10.0.11.1"
+
+        def disconnect(self):
+            """Record an orderly SSH disconnect."""
+            calls["disconnected"] = True
+
+    monkeypatch.setattr("shared.probes.ConnectHandler", lambda **kwargs: FakeConnection())
+
+    assert run_host_traceroute("h1a", "10.0.33.31") == "1 10.0.11.1"
+    assert calls["command"] == "sudo -n traceroute -n -m 8 -w 1 10.0.33.31"
+    assert calls["read_timeout"] == 15
+    assert calls["disconnected"] is True
 
 
 def test_ping_output_parser():

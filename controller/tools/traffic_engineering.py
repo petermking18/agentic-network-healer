@@ -2,51 +2,18 @@
 
 import ipaddress
 import json
-import os
-import re
 
 import yaml
-from netmiko import ConnectHandler
-from nornir.core.task import Result, Task
 
 from controller.nornir import NETWORK_DIR
 from controller.reconciliation.runner import set_ospf_interface_cost as set_cost_task
-from controller.transports.netmiko import NetmikoSession
+from controller.transports.probes import probe_device
+from shared.probes import (
+    PATH_VALIDATION_PING_IDENTIFIER,
+    run_host_ping_probe,
+    run_host_traceroute,
+)
 from shared.ospf_overrides import load_ospf_overrides, save_ospf_overrides
-
-
-PING_COUNT = 5
-PING_IDENTIFIER = 4243
-
-
-def _ping_is_healthy(output: str) -> bool:
-    """Return whether a device ping summary reports at least 95% success."""
-    match = re.search(r"(\d+(?:\.\d+)?)%\s*packet\s*loss", output, re.IGNORECASE)
-    if match:
-        return float(match.group(1)) <= 5.0
-    match = re.search(r"success rate is (\d+) percent", output, re.IGNORECASE)
-    if match:
-        return int(match.group(1)) >= 95
-    match = re.search(r"\((\d+)\s*/\s*(\d+)\)", output)
-    return bool(match and int(match.group(2)) > 0 and int(match.group(1)) / int(match.group(2)) >= 0.95)
-
-
-def _probe_device(task: Task, target_ip: str) -> Result:
-    """Ping a directly connected peer using the device's native CLI syntax."""
-    commands = (
-        [
-            "environment cli-engine type advanced",
-            f"ping {target_ip} -c {PING_COUNT} network-instance default",
-        ]
-        if task.host.platform == "srlinux"
-        else ["enable", f"ping {target_ip} repeat {PING_COUNT}"]
-    )
-    try:
-        with NetmikoSession(task) as session:
-            output = session.send_commands(commands, read_timeout=20)
-    except Exception as error:
-        return Result(host=task.host, result=f"{type(error).__name__}: {error}", failed=True)
-    return Result(host=task.host, result=output)
 
 
 class TrafficEngineeringTools:
@@ -105,21 +72,10 @@ class TrafficEngineeringTools:
         if isinstance(cost, bool) or not isinstance(cost, int) or not 1 <= cost <= 65535:
             return "ERROR: OSPF cost must be an integer between 1 and 65535."
 
-        result = self.nr.filter(name=device).run(
-            task=set_cost_task,
-            interface=interface,
-            cost=cost,
-            on_good=True,
-            on_failed=True,
-        ).get(device)
-        if not result or result.failed or result[-1].failed:
-            detail = str(result[-1].result) if result else "no device result"
-            return f"ERROR: Failed to set {device} {interface} OSPF cost: {detail}"
-
         overrides = self._load_overrides()
+        previous = overrides.get(device, {}).get(interface)
         if cost == baseline_cost:
-            entry = None
-            self._store_override(overrides, device, interface, entry)
+            entry = {**previous, "status": "pending_clear"} if previous else None
         else:
             entry = {
                 "interface": interface,
@@ -133,7 +89,19 @@ class TrafficEngineeringTools:
                     "target_host": self._signal.target_host,
                     "target_ip": self._signal.target_ip,
                 })
-            self._store_override(overrides, device, interface, entry)
+        self._store_override(overrides, device, interface, entry)
+
+        result = self.nr.filter(name=device).run(
+            task=set_cost_task,
+            interface=interface,
+            cost=cost,
+            on_good=True,
+            on_failed=True,
+        ).get(device)
+        if not result or result.failed or result[-1].failed:
+            detail = str(result[-1].result) if result else "no device result"
+            self._store_override(self._load_overrides(), device, interface, previous)
+            return f"ERROR: Failed to set {device} {interface} OSPF cost: {detail}"
 
         if cost == baseline_cost:
             return f"Set {device} {interface} to baseline cost {baseline_cost}; verify end-to-end traffic."
@@ -151,34 +119,22 @@ class TrafficEngineeringTools:
             return {"healthy": False, "error": "Target IP is not present in the endpoint inventory."}
 
         try:
-            connection = ConnectHandler(
-                device_type="linux",
-                host=f"clab-network-{source_host}",
-                username=os.getenv("LAB_HOST_USERNAME", "admin"),
-                password=os.getenv("LAB_HOST_PASSWORD", "admin"),
+            probe = run_host_ping_probe(
+                source_host,
+                target_ip,
+                identifier=PATH_VALIDATION_PING_IDENTIFIER,
             )
-            try:
-                ping_output = connection.send_command(
-                    f"ping -e {PING_IDENTIFIER} -c {PING_COUNT} -W 2 {target_ip}",
-                    read_timeout=PING_COUNT * 2 + 5,
-                )
-                trace_output = connection.send_command(
-                    f"sudo -n traceroute -n -m 8 -w 1 {target_ip}",
-                    read_timeout=15,
-                )
-            finally:
-                connection.disconnect()
+            trace_output = run_host_traceroute(source_host, target_ip)
         except Exception as error:
             return {"healthy": False, "error": f"{type(error).__name__}: {error}"}
 
-        loss_match = re.search(r"([\d.]+)%\s*packet\s*loss", str(ping_output), re.IGNORECASE)
-        loss = float(loss_match.group(1)) if loss_match else 100.0
-        healthy = loss <= 5.0
+        healthy = probe.is_healthy()
         if healthy:
-            self._activate_pending_overrides()
+            self._finalize_verified_overrides()
         return {
             "healthy": healthy,
-            "packet_loss_pct": loss,
+            "packet_loss_pct": probe.packet_loss_pct,
+            "rtt_ms": probe.rtt_ms,
             "traceroute": str(trace_output)[-1000:],
         }
 
@@ -201,7 +157,7 @@ class TrafficEngineeringTools:
     def _probe_peer(self, device: str, interface: str, target_ip: str) -> dict[str, object]:
         """Run and normalize one direct peer probe through Nornir."""
         result = self.nr.filter(name=device).run(
-            task=_probe_device,
+            task=probe_device,
             target_ip=target_ip,
             on_good=True,
             on_failed=True,
@@ -215,13 +171,14 @@ class TrafficEngineeringTools:
                 "healthy": False,
                 "detail": detail,
             }
-        output = str(result[-1].result)
+        probe = result[-1].result
         return {
             "device": device,
             "interface": interface,
             "target": target_ip,
-            "healthy": _ping_is_healthy(output),
-            "detail": output[-300:],
+            "healthy": probe.is_healthy(),
+            "packet_loss_pct": probe.packet_loss_pct,
+            "rtt_ms": probe.rtt_ms,
         }
 
     def _store_override(self, overrides, device: str, interface: str, entry) -> None:
@@ -238,25 +195,26 @@ class TrafficEngineeringTools:
             updated.pop(device, None)
         save_ospf_overrides(updated, self.state_path)
 
-    def _activate_pending_overrides(self) -> None:
-        """Finalize pending OSPF changes after healthy end-to-end verification."""
+    def _finalize_verified_overrides(self) -> None:
+        """Complete pending OSPF transitions after healthy endpoint verification."""
         overrides = self._load_overrides()
         changed = False
         for device, device_entries in list(overrides.items()):
             for interface, entry in list(device_entries.items()):
+                if entry.get("status") not in {"pending_apply", "pending_clear"}:
+                    continue
+                if self._signal is not None and entry.get("source_host"):
+                    incident_matches = (
+                        entry.get("source_host") == self._signal.source_host
+                        and entry.get("target_ip") == self._signal.target_ip
+                    )
+                    if not incident_matches:
+                        continue
                 if entry.get("status") == "pending_apply":
-                    if self._signal is not None:
-                        incident_matches = (
-                            entry.get("source_host") == self._signal.source_host
-                            and entry.get("target_ip") == self._signal.target_ip
-                        )
-                        if not incident_matches:
-                            continue
                     entry["status"] = "active"
-                    changed = True
-                elif entry.get("status") == "pending_clear":
+                else:
                     device_entries.pop(interface)
-                    changed = True
+                changed = True
             if not device_entries:
                 overrides.pop(device)
         if changed:

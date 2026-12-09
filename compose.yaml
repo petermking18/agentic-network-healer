@@ -31,7 +31,8 @@ services:
 
   collector-icmp:
     build:
-      context: ./collectors/icmp
+      context: .
+      dockerfile: collectors/icmp/Dockerfile
     network_mode: host
     environment:
       NATS_URL: nats://127.0.0.1:4222

@@ -9,7 +9,10 @@ from collectors.config.config_collector.poller import (
     collect_config_events,
     render_desired,
 )
-from collectors.config.config_collector.publisher import parse_devices
+from collectors.config.config_collector.publisher import (
+    confirm_config_drift,
+    parse_devices,
+)
 from shared.ospf_overrides import resolve_host_data, save_ospf_overrides
 
 
@@ -106,6 +109,21 @@ def test_collect_config_events_distinguishes_drift_clean_and_error():
 def test_parse_devices_accepts_empty_and_comma_separated_values():
     assert parse_devices("") is None
     assert parse_devices("R1, R3") == ["R1", "R3"]
+
+
+def test_config_drift_requires_same_diff_in_consecutive_polls():
+    pending = {}
+    drift = {
+        "device": "R1",
+        "status": "drift",
+        "config_drift": "missing line",
+    }
+    in_sync = {"device": "R1", "status": "in_sync"}
+
+    assert confirm_config_drift([drift], pending) == []
+    assert confirm_config_drift([in_sync], pending) == [in_sync]
+    assert confirm_config_drift([drift], pending) == []
+    assert confirm_config_drift([drift], pending) == [drift]
 
 
 def test_ospf_overrides_resolve_active_and_pending_clear_costs(tmp_path):

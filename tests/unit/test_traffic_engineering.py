@@ -7,12 +7,12 @@ import pytest
 from nornir.core.task import Task
 
 from controller.monitoring.gatekeeper import HealthSignal
+from controller.transports.probes import probe_device
 from controller.tools.traffic_engineering import (
     TrafficEngineeringTools,
-    _ping_is_healthy,
-    _probe_device,
 )
 from shared.ospf_overrides import load_ospf_overrides, save_ospf_overrides
+from shared.probes import ProbeResult, parse_ping_output
 
 
 class FakeHostResult(list):
@@ -25,7 +25,7 @@ class FakeNornir:
     """Capture guarded OSPF mutations and provide inventory baseline costs."""
 
     def __init__(self):
-        """Create the four router inventory entries used by the fixed scenario."""
+        """Create a small multi-router inventory fixture."""
         hosts = {}
         for device, interface in (
             ("R1", "eth3"),
@@ -65,7 +65,7 @@ class FakeNornir:
 
 
 def make_signal(loss=30.0):
-    """Create the supported h1a-to-h3a probe alert."""
+    """Create a probe alert for an inventory-defined endpoint flow."""
     return HealthSignal(
         source="probe",
         device="R1",
@@ -117,10 +117,61 @@ def test_generic_ospf_cost_change_persists_after_success(tmp_path):
     assert override["status"] == "pending_apply"
 
 
-def test_baseline_cost_reset_removes_override(tmp_path):
-    """Remove the override instead of persisting a baseline-state transition."""
+def test_ospf_cost_transition_is_persisted_before_device_change(tmp_path, monkeypatch):
+    """Expose pending desired state before the device can report the new cost."""
     nr = FakeNornir()
     state_path = tmp_path / "overrides.json"
+    tools = TrafficEngineeringTools(nr, state_path=state_path)
+    tools.begin(make_signal())
+    original_run = nr.run
+    observed = {}
+
+    def run_with_pending_state(*args, **kwargs):
+        observed.update(load_ospf_overrides(state_path)["R2"]["eth2"])
+        return original_run(*args, **kwargs)
+
+    monkeypatch.setattr(nr, "run", run_with_pending_state)
+
+    tools.set_ospf_interface_cost("R2", "eth2", 100)
+
+    assert observed["status"] == "pending_apply"
+    assert observed["cost"] == 100
+
+
+def test_failed_ospf_cost_change_restores_previous_override(tmp_path, monkeypatch):
+    """Restore the prior desired state when the device rejects a cost change."""
+    nr = FakeNornir()
+    nr.filter(name="R2")
+    state_path = tmp_path / "overrides.json"
+    previous = {
+        "baseline_cost": 10,
+        "cost": 50,
+        "status": "active",
+    }
+    save_ospf_overrides({"R2": {"eth2": previous}}, state_path)
+    tools = TrafficEngineeringTools(nr, state_path=state_path)
+
+    def failed_run(*args, **kwargs):
+        result = FakeHostResult([SimpleNamespace(result="rejected", failed=True)])
+        result.failed = True
+        return {"R2": result}
+
+    monkeypatch.setattr(nr, "run", failed_run)
+
+    report = tools.set_ospf_interface_cost("R2", "eth2", 100)
+
+    assert "ERROR: Failed to set" in report
+    assert load_ospf_overrides(state_path)["R2"]["eth2"] == previous
+
+
+def test_baseline_cost_reset_stays_pending_until_verification(tmp_path):
+    """Keep the shared desired state aligned until the baseline is verified."""
+    nr = FakeNornir()
+    state_path = tmp_path / "overrides.json"
+    save_ospf_overrides(
+        {"R2": {"eth2": {"baseline_cost": 10, "cost": 100, "status": "active"}}},
+        state_path,
+    )
     tools = TrafficEngineeringTools(nr, state_path=state_path)
     tools.begin(make_signal())
 
@@ -128,7 +179,7 @@ def test_baseline_cost_reset_removes_override(tmp_path):
 
     assert "baseline cost 10" in report
     assert nr.cost_changes == [("R2", "eth2", 10)]
-    assert load_ospf_overrides(state_path) == {}
+    assert load_ospf_overrides(state_path)["R2"]["eth2"]["status"] == "pending_clear"
 
 
 def test_ospf_cost_change_rejects_unknown_interface_and_invalid_cost(tmp_path):
@@ -218,43 +269,46 @@ def test_direct_peer_probe_uses_vendor_cli_syntax(monkeypatch, platform, expecte
             return "5 packets transmitted, 5 received, 0% packet loss"
 
     monkeypatch.setattr(
-        "controller.tools.traffic_engineering.NetmikoSession",
+        "controller.transports.probes.NetmikoSession",
         lambda task: FakeSession(),
     )
     task = SimpleNamespace(host=SimpleNamespace(platform=platform))
 
-    result = _probe_device(cast(Task, task), "10.0.23.2")
+    result = probe_device(cast(Task, task), "10.0.23.2")
 
     assert calls["commands"] == expected_commands
     assert calls["read_timeout"] == 20
-    assert _ping_is_healthy(str(result.result))
+    assert result.result.is_healthy()
 
 
 def test_end_to_end_verification_uses_host_traceroute(tmp_path, monkeypatch):
     """Measure endpoint loss and retain generic traceroute evidence."""
-    commands = []
-
-    class FakeConnection:
-        """Return healthy ping and a generic traceroute path."""
-
-        def send_command(self, command, read_timeout):
-            commands.append(command)
-            if command.startswith("ping"):
-                return "5 packets transmitted, 5 received, 0% packet loss"
-            return "2 10.0.12.2\n3 10.0.33.1"
-
-        def disconnect(self):
-            """Record an orderly SSH disconnect."""
-            commands.append("disconnect")
+    calls = {}
 
     monkeypatch.setattr(
-        "controller.tools.traffic_engineering.ConnectHandler",
-        lambda **kwargs: FakeConnection(),
+        "controller.tools.traffic_engineering.run_host_ping_probe",
+        lambda source, target, identifier: calls.update(
+            ping=(source, target, identifier)
+        ) or ProbeResult(target, 5, 5, 0.0, 2.0),
+    )
+    monkeypatch.setattr(
+        "controller.tools.traffic_engineering.run_host_traceroute",
+        lambda source, target: calls.update(trace=(source, target)) or "trace evidence",
     )
     tools = TrafficEngineeringTools(FakeNornir(), state_path=tmp_path / "overrides.json")
 
     result = tools.verify_end_to_end_path("h1a", "10.0.33.31")
 
     assert result["healthy"] is True
-    assert any(command.startswith("sudo -n traceroute") for command in commands)
-    assert commands[-1] == "disconnect"
+    assert result["rtt_ms"] == 2.0
+    assert calls["ping"] == ("h1a", "10.0.33.31", 4243)
+    assert calls["trace"] == ("h1a", "10.0.33.31")
+
+
+def test_shared_ping_parser_handles_network_device_success_rate():
+    """Normalize a vendor summary into the same result used for Linux pings."""
+    result = parse_ping_output("Success rate is 80 percent (4/5)", "10.0.23.2")
+
+    assert result.transmitted == 5
+    assert result.received == 4
+    assert result.packet_loss_pct == 20

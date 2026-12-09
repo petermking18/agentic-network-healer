@@ -70,16 +70,14 @@ After network and services are running:
    ```
 
 2. Link degradation and automatic recovery:
-   Start the services with the Containerlab network running, then induce loss and delay on the R2-R3 link:
+   Sets a loss and delay on a specified node interface. The ICMP collector should notice the degradation and the controller should use OSPF costs to route traffic around the impaired link.
 
    ```bash
-   python -m scripts.scenarios.induce_link_degradation
+   python -m scripts.scenarios.induce_link_degradation --node R2 --interface e1-2
    ```
 
-   The probe collector reports degraded h1-to-h3 traffic. The controller checks both directions of R2-R3 and the R1-R4-R3 backup, raises the two R2-R3 OSPF costs only if the backup is healthy, and verifies the h1a-to-h3a path through R4. Clear the impairment when ready:
+   The impairment can be removed with the `--clear` option.
 
    ```bash
-   python -m scripts.scenarios.induce_link_degradation --clear
+   python -m scripts.scenarios.induce_link_degradation --node R2 --interface e1-2 --clear
    ```
-
-   The controller periodically tests the original R2-R3 link. After three successful retests, it restores the baseline OSPF costs and verifies end-to-end traffic. Retests are one minute apart by default, so full recovery confirmation takes about two minutes after the first healthy test.
