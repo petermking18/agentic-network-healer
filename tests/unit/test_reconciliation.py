@@ -326,7 +326,7 @@ interface Ethernet2
 exit
 """
 
-    assert eos_missing_lines(rendered, running) == ["ip ospf cost 10"]
+    assert eos_missing_lines(rendered, running) == ["interface ethernet2: ip ospf cost 10"]
 
 
 def test_eos_missing_lines_ignores_interface_context():
@@ -349,7 +349,7 @@ def test_eos_missing_lines_distinguishes_cost_values():
     rendered = "interface Ethernet2\n ip ospf cost 10\nexit"
     running = "interface Ethernet2\n ip ospf cost 100\n!"
 
-    assert eos_missing_lines(rendered, running) == ["ip ospf cost 10"]
+    assert eos_missing_lines(rendered, running) == ["interface ethernet2: ip ospf cost 10"]
 
 
 def test_eos_missing_lines_ignores_implicit_switchport_mode():
@@ -426,4 +426,6 @@ interface Ethernet3
 exit
 """
 
-    assert eos_missing_lines(rendered, "", {"eth2"}) == ["ip ospf cost 20"]
+    assert eos_missing_lines(rendered, "", {"eth2"}) == [
+        "interface ethernet3: ip ospf cost 20"
+    ]

@@ -77,6 +77,10 @@ class TrafficEngineeringAgent:
 
     def on_probe(self, signal: HealthSignal) -> str | None:
         """Ask the agent to review an override after gatekeeper recovery hysteresis."""
-        if self.tools.has_overrides():
+        if self.has_overrides_for_probe(signal):
             return self.invoke(signal, recovery=True)
         return None
+
+    def has_overrides_for_probe(self, signal: HealthSignal) -> bool:
+        """Return whether the endpoint flow has persisted steering state."""
+        return self.tools.has_overrides_for_probe(signal)

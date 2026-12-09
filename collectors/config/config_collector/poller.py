@@ -117,7 +117,7 @@ def _eos_missing_lines(
         running_lines = running_blocks.get(interface, set())
         logical_interface = f"eth{interface.rsplit('ethernet', 1)[-1]}"
         missing.extend(
-            line for line in desired_lines
+            f"{interface}: {line}" for line in desired_lines
             if line not in ignored
             and line not in running_lines
             and not (

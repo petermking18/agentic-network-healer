@@ -1,5 +1,8 @@
 from types import SimpleNamespace
+from typing import cast
 
+from nornir.core import Nornir
+from nornir.core.task import Task
 import pytest
 
 from collectors.config.config_collector.poller import (
@@ -26,7 +29,7 @@ router ospf 1
 """
 
     assert _eos_missing_lines(rendered, "interface Ethernet2\n ip address 10.0.12.1/30\n") == [
-        "ip ospf cost 10",
+        "interface ethernet2: ip ospf cost 10",
         "router-id 1.1.1.1",
     ]
 
@@ -57,7 +60,9 @@ set / network-instance default protocols ospf instance main area 0.0.0.0 interfa
 set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20
 """
 
-    assert _eos_missing_lines(eos_rendered, "", {"eth2"}) == ["ip ospf cost 20"]
+    assert _eos_missing_lines(eos_rendered, "", {"eth2"}) == [
+        "interface ethernet3: ip ospf cost 20"
+    ]
     assert _srl_missing_lines(srl_rendered, "", {"eth2"}) == [
         "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20"
     ]
@@ -81,10 +86,12 @@ def test_config_event_rejects_unknown_status():
 
 def test_collect_config_events_distinguishes_drift_clean_and_error():
     class FakeTarget:
-        def filter(self, **kwargs):
+        def filter(self, **_kwargs):
+            del _kwargs
             return self
 
-        def run(self, **kwargs):
+        def run(self, **_kwargs):
+            del _kwargs
             return {
                 "R1": [SimpleNamespace(result="missing line", failed=False)],
                 "R2": [SimpleNamespace(result="", failed=False)],
@@ -92,10 +99,11 @@ def test_collect_config_events_distinguishes_drift_clean_and_error():
             }
 
     class FakeNornir:
-        def filter(self, **kwargs):
+        def filter(self, **_kwargs):
+            del _kwargs
             return FakeTarget()
 
-    events = collect_config_events(FakeNornir())
+    events = collect_config_events(cast(Nornir, FakeNornir()))
 
     assert [(event["device"], event["status"]) for event in events] == [
         ("R1", "drift"),
@@ -177,7 +185,58 @@ def test_config_collector_renders_active_ospf_override(tmp_path, monkeypatch):
         get=lambda key, default=None: {"template_prefix": "srlinux"}.get(key, default),
     )
 
-    rendered = render_desired(SimpleNamespace(host=host))
+    rendered = render_desired(cast(Task, SimpleNamespace(host=host)))
 
     assert "interface ethernet-1/2.0 metric 1000" in rendered
+    active_metric = next(line for line in rendered.splitlines() if " metric 1000" in line)
+    running_config = """network-instance default {
+ protocols {
+  ospf {
+   instance main {
+    area 0.0.0.0 {
+     interface ethernet-1/2.0 {
+      metric 1000
+     }
+    }
+   }
+  }
+ }
+}
+"""
+    assert _srl_missing_lines(active_metric, running_config) == []
     assert host_data["interfaces"]["eth2"]["ospf_cost"] == 10
+
+
+def test_config_collector_accepts_active_eos_ospf_override(tmp_path, monkeypatch):
+    """Treat an active EOS cost override as desired state, not drift."""
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    override_path = tmp_path / "overrides.json"
+    save_ospf_overrides(
+        {"R1": {"eth3": {"baseline_cost": 10, "cost": 1000, "status": "active"}}},
+        override_path,
+    )
+    monkeypatch.setenv("OSPF_OVERRIDES_FILE", str(override_path))
+    monkeypatch.setenv("NETWORK_DIR", str(Path(__file__).resolve().parents[2] / "network"))
+    host_data = {
+        "role": "router",
+        "router_id": "1.1.1.1",
+        "ospf_area": "0.0.0.0",
+        "interfaces": {
+            "eth2": {"ip": "10.0.12.1/30", "network": "10.0.12.0/30", "ospf_cost": 10},
+            "eth3": {"ip": "10.0.14.1/30", "network": "10.0.14.0/30", "ospf_cost": 10},
+        },
+    }
+    host = SimpleNamespace(
+        name="R1",
+        data=host_data,
+        get=lambda key, default=None: {"template_prefix": "eos"}.get(key, default),
+    )
+
+    rendered = render_desired(cast(Task, SimpleNamespace(host=host)))
+
+    assert "interface Ethernet3" in rendered
+    assert "ip ospf cost 1000" in rendered
+    assert _eos_missing_lines(rendered, rendered) == []
+    assert host_data["interfaces"]["eth3"]["ospf_cost"] == 10

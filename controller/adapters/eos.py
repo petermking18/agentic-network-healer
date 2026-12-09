@@ -44,7 +44,7 @@ def eos_missing_lines(
             ):
                 continue
             if line not in ignored and line not in running_lines:
-                missing.append(line)
+                missing.append(f"{interface}: {line}")
 
     running_flat = {
         " ".join(line.lower().split())

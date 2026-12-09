@@ -199,6 +199,35 @@ def test_has_overrides_reports_active_state(tmp_path):
     assert tools.has_overrides()
 
 
+def test_has_overrides_for_probe_matches_only_the_persisted_flow(tmp_path):
+    """Match restart recovery checks to the endpoint pair that owns the override."""
+    state_path = tmp_path / "overrides.json"
+    save_ospf_overrides(
+        {
+            "R2": {
+                "eth2": {
+                    "cost": 100,
+                    "status": "active",
+                    "source_host": "h1a",
+                    "target_ip": "10.0.33.31",
+                }
+            }
+        },
+        state_path,
+    )
+    tools = TrafficEngineeringTools(FakeNornir(), state_path=state_path)
+
+    assert tools.has_overrides_for_probe(make_signal())
+    assert not tools.has_overrides_for_probe(
+        HealthSignal(
+            source="probe",
+            device="end-to-end",
+            source_host="h1b",
+            target_ip="10.0.33.31",
+        )
+    )
+
+
 def test_pending_override_activation_is_not_a_safety_state_machine(tmp_path):
     """Keep persisted override transitions limited to explicit tool actions."""
     state_path = tmp_path / "overrides.json"

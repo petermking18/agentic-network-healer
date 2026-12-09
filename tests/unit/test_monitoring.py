@@ -77,7 +77,7 @@ def test_no_action_gatekeeper_decisions_can_be_enabled(caplog, monkeypatch):
     assert "packet_loss_pct=0.0" in caplog.text
 
 
-def test_monitor_invokes_agent_for_actionable_config_event(monkeypatch):
+def test_monitor_invokes_agent_for_actionable_config_event(monkeypatch, caplog):
     """Pass an actionable broker drift decision to the agent exactly once."""
     invoked = []
     consumer_options = {}
@@ -117,20 +117,23 @@ def test_monitor_invokes_agent_for_actionable_config_event(monkeypatch):
         lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
-    run_monitor(
-        gatekeeper=Gatekeeper(),
-        agent=RecordingAgent(),
-        nats_url="nats://broker:4222",
-    )
+    with caplog.at_level(logging.INFO):
+        run_monitor(
+            gatekeeper=Gatekeeper(),
+            agent=RecordingAgent(),
+            nats_url="nats://broker:4222",
+        )
 
     assert len(invoked) == 1
     assert invoked[0].device == "R1"
     assert invoked[0].config_drift == "interface Ethernet2 drift"
     assert consumer_options["url"] == "nats://broker:4222"
     assert consumer_options["stopped"] is True
+    assert "config_drift='interface Ethernet2 drift'" in caplog.text
+    assert "report=restored and verified" in caplog.text
 
 
-def test_monitor_routes_probe_alert_and_healthy_follow_up_to_traffic_agent(monkeypatch):
+def test_monitor_routes_probe_alert_and_healthy_follow_up_to_traffic_agent(monkeypatch, caplog):
     """Invoke traffic remediation on alerts and recovery checks on later probes."""
     calls = []
 
@@ -182,13 +185,73 @@ def test_monitor_routes_probe_alert_and_healthy_follow_up_to_traffic_agent(monke
         lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
     )
 
+    with caplog.at_level(logging.INFO):
+        run_monitor(
+            gatekeeper=Gatekeeper(),
+            nats_url="nats://broker:4222",
+            traffic_agent=RecordingTrafficAgent(),
+        )
+
+    assert [kind for kind, _ in calls] == ["invoke", "retest"]
+    assert "traffic agent invocation completed" in caplog.text
+    assert "report=steered and verified" in caplog.text
+    assert "source_host=h1a target_host=h3a" in caplog.text
+    assert "traffic recovery check" in caplog.text
+    assert "report=original path retested" in caplog.text
+
+
+def test_monitor_rechecks_persisted_overrides_after_restart_hysteresis(monkeypatch):
+    """Reassess persisted steering after stable probes even without in-memory alert state."""
+    calls = []
+
+    class RecordingTrafficAgent:
+        """Record restart recovery checks for a persisted flow override."""
+
+        def has_overrides_for_probe(self, signal):
+            """Report that the fixture flow has persisted steering state."""
+            return signal.source_host == "h1a"
+
+        def on_probe(self, signal):
+            """Record one startup recovery review."""
+            calls.append(signal)
+            return "override reassessed"
+
+    class FakeConsumer:
+        """Deliver stable healthy samples for one flow after controller startup."""
+
+        def __init__(self, gatekeeper, url, on_decision):
+            self.on_decision = on_decision
+
+        def start(self):
+            signal = HealthSignal(
+                "probe",
+                "end-to-end",
+                packet_loss_pct=0.0,
+                rtt_ms=10.0,
+                source_host="h1a",
+                target_host="h3a",
+                target_ip="10.0.33.31",
+            )
+            for _ in range(6):
+                self.on_decision(GatekeeperDecision("none", "Within thresholds", signal))
+
+        def stop(self):
+            pass
+
+    monkeypatch.setattr("controller.monitoring.nats_consumer.NatsTelemetryConsumer", FakeConsumer)
+    monkeypatch.setattr(
+        "controller.monitoring.runner.sleep",
+        lambda _: (_ for _ in ()).throw(KeyboardInterrupt()),
+    )
+
     run_monitor(
-        gatekeeper=Gatekeeper(),
+        gatekeeper=Gatekeeper(recovery_samples=3),
         nats_url="nats://broker:4222",
         traffic_agent=RecordingTrafficAgent(),
     )
 
-    assert [kind for kind, _ in calls] == ["invoke", "retest"]
+    assert len(calls) == 1
+    assert calls[0].source_host == "h1a"
 
 
 def test_recovery_clears_active_anomaly():
@@ -404,7 +467,7 @@ def test_normalize_probe_event():
     })
 
     assert signal.source == "probe"
-    assert signal.device == "R1"
+    assert signal.device == "end-to-end"
     assert signal.interface == "10.0.33.31"
     assert signal.packet_loss_pct == 12.5
     assert signal.rtt_ms == 55.2
@@ -536,8 +599,20 @@ def test_normalize_config_status_events_into_drift_and_recovery():
     assert failed is None
 
 
-def test_map_probe_scope_maps_edge_hosts():
+def test_interface_counters_are_not_treated_as_packet_loss():
+    from controller.monitoring.events import normalize_interface_event
+
+    signal = normalize_interface_event({
+        "device": "R4",
+        "interface": "eth3",
+        "errors": 3,
+        "discards": 7,
+    })
+
+    assert signal.packet_loss_pct is None
+
+
+def test_probe_scope_does_not_infer_a_router_from_the_endpoint():
     from controller.monitoring.events import map_probe_scope
 
-    assert map_probe_scope("h1a", "10.0.33.31") == ("R1", "10.0.33.31")
-    assert map_probe_scope("h3b", "10.0.11.12") == ("R3", "10.0.11.12")
+    assert map_probe_scope("h1a", "10.0.33.31") == ("end-to-end", "10.0.33.31")

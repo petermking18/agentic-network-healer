@@ -79,10 +79,10 @@ async def run_publisher() -> None:
                     raise
                 log = logger.error if event["status"] == "error" else logger.info
                 log(
-                    "config device=%s status=%s drift=%s error=%s",
+                    "config device=%s status=%s drift=%r error=%s",
                     event["device"],
                     event["status"],
-                    bool(event.get("config_drift")),
+                    event.get("config_drift", "-"),
                     event.get("error", "-"),
                 )
             await broker.flush()

@@ -142,6 +142,17 @@ class TrafficEngineeringTools:
         """Return whether any runtime OSPF cost override is stored."""
         return any(self._load_overrides().values())
 
+    def has_overrides_for_probe(self, signal) -> bool:
+        """Return whether this endpoint flow owns a persisted OSPF override."""
+        if signal.source != "probe" or not signal.source_host or not signal.target_ip:
+            return False
+        return any(
+            entry.get("source_host") == signal.source_host
+            and entry.get("target_ip") == signal.target_ip
+            for device_entries in self._load_overrides().values()
+            for entry in device_entries.values()
+        )
+
     def _find_peer(self, device: str, network: str | None):
         """Find the other inventoried router interface on the same subnet."""
         if not network:
