@@ -1,0 +1,6 @@
+**
+!collectors/
+!collectors/icmp/
+!collectors/icmp/**
+!shared/
+!shared/**

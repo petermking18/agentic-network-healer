@@ -2,6 +2,7 @@ from nornir.core.task import Result, Task
 
 from controller.adapters.base import DeviceAdapter
 from controller.transports.netmiko import NetmikoSession
+from shared.ospf_overrides import load_ospf_overrides, transitioning_ospf_interfaces
 
 
 def interface_blocks(config: str) -> dict[str, set[str]]:
@@ -22,7 +23,11 @@ def interface_blocks(config: str) -> dict[str, set[str]]:
     return blocks
 
 
-def eos_missing_lines(rendered: str, running_config: str) -> list[str]:
+def eos_missing_lines(
+    rendered: str,
+    running_config: str,
+    ignore_ospf_cost_interfaces: set[str] | None = None,
+) -> list[str]:
     """Find desired EOS lines missing from running configuration."""
     ignored = {"lldp run", "ip routing", "exit", "switchport mode access", "no shutdown"}
     desired_interface_blocks = interface_blocks(rendered)
@@ -31,9 +36,15 @@ def eos_missing_lines(rendered: str, running_config: str) -> list[str]:
 
     for interface, desired_lines in desired_interface_blocks.items():
         running_lines = running_interface_blocks.get(interface, set())
+        logical_interface = f"eth{interface.rsplit('ethernet', 1)[-1]}"
         for line in desired_lines:
+            if (
+                logical_interface in (ignore_ospf_cost_interfaces or set())
+                and line.startswith("ip ospf cost ")
+            ):
+                continue
             if line not in ignored and line not in running_lines:
-                missing.append(line)
+                missing.append(f"{interface}: {line}")
 
     running_flat = {
         " ".join(line.lower().split())
@@ -61,7 +72,10 @@ class EOSAdapter(DeviceAdapter):
         try:
             with NetmikoSession(task) as session:
                 running_config = session.send_commands(["enable", "show running-config"])
-            missing = eos_missing_lines(rendered, running_config)
+            transitions = transitioning_ospf_interfaces(
+                load_ospf_overrides(), task.host.name
+            )
+            missing = eos_missing_lines(rendered, running_config, transitions)
             diff = "\n".join(f"- {line}" for line in missing)
             return Result(host=task.host, result=diff, changed=bool(diff))
         except Exception as error:

@@ -39,7 +39,9 @@ srlinux:
       enter_commands:
         - environment cli-engine type advanced
         - enter candidate private
-      read_timeout: 15
+      commit_commands:
+        - commit now
+      read_timeout: 60
       retries: 3
       retry_delay: 2
       error_patterns:
@@ -48,6 +50,7 @@ srlinux:
         - parsing error
         - unknown token
         - invalid input
+        - command execution aborted
     netmiko_config:
       enable: false
       cmd_verify: false

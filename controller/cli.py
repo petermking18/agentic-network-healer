@@ -5,6 +5,7 @@ import os
 from .agent import DriftRemediationAgent
 from .monitoring import Gatekeeper, run_monitor
 from .nornir import create_nornir
+from .traffic_agent import TrafficEngineeringAgent
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -37,12 +38,14 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    logging.getLogger("nornir").setLevel(logging.WARNING)
     parser = build_parser()
     args = parser.parse_args()
 
     nr = create_nornir(args.workers)
     nr.config.runner.options["num_workers"] = args.workers
     agent = DriftRemediationAgent(nr, model_name=args.agent_model)
+    traffic_agent = TrafficEngineeringAgent(nr, model_name=args.agent_model)
     gatekeeper = Gatekeeper(
         packet_loss_threshold_pct=max(0.0, args.loss_threshold),
         rtt_threshold_ms=max(0.0, args.rtt_threshold),
@@ -52,6 +55,7 @@ def main() -> None:
         gatekeeper=gatekeeper,
         agent=agent,
         nats_url=args.nats_url,
+        traffic_agent=traffic_agent,
     )
 
 

@@ -42,11 +42,6 @@ def normalize_interface_event(payload: Any) -> HealthSignal:
     packet_loss = event.get("packet_loss_pct")
     rtt_ms = event.get("rtt_ms")
 
-    if packet_loss is None:
-        if event.get("discards") is not None or event.get("errors") is not None:
-            discards = _optional_float(event.get("discards")) or 0.0
-            errors = _optional_float(event.get("errors")) or 0.0
-            packet_loss = discards + errors
     if oper_status in {"down", "not-present", "unknown"}:
         packet_loss = 100.0
 
@@ -121,12 +116,8 @@ def normalize_config_event(payload: Any) -> HealthSignal | None:
 
 
 def map_probe_scope(source: str, target: str) -> tuple[str, str | None]:
-    """Map a topology host probe to its source edge and target IP scope."""
-    if source in {"h1a", "h1b"}:
-        return "R1", str(target)
-    if source in {"h3a", "h3b"}:
-        return "R3", str(target)
-    return str(source), str(target)
+    """Keep endpoint probes scoped end to end instead of inferring a router."""
+    return "end-to-end", str(target)
 
 
 def format_probe_endpoint(host: str | None, address: str | None) -> str:

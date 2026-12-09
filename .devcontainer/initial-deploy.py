@@ -1,5 +1,6 @@
 import argparse
 from contextlib import redirect_stdout
+import json
 import os
 import time
 from pathlib import Path
@@ -16,6 +17,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 NETWORK_DIR = REPO_ROOT / "network"
 TEMPLATES_DIR = NETWORK_DIR / "templates"
 NORNIR_LOG = REPO_ROOT / "logs" / "nornir.log"
+OSPF_OVERRIDES_FILE = REPO_ROOT / "state" / "ospf-cost-overrides.json"
+
+
+def reset_ospf_overrides() -> None:
+    """Clear traffic-engineering state before deploying the base network."""
+    OSPF_OVERRIDES_FILE.parent.mkdir(parents=True, exist_ok=True)
+    OSPF_OVERRIDES_FILE.write_text(
+        json.dumps({}, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
 
 def send_command_sequence(
@@ -40,9 +51,15 @@ def send_command_sequence(
                     )
                 )
             result = "\n".join(output)
-            last_error = None
-            if not any(pattern in result.lower() for pattern in error_patterns):
+            matched_errors = [
+                pattern for pattern in error_patterns if pattern in result.lower()
+            ]
+            if not matched_errors:
                 return Result(host=task.host, result=result, changed=True)
+            last_error = RuntimeError(
+                f"Device rejected configuration on {task.host.name} "
+                f"(matched {', '.join(matched_errors)}):\n{result[-2000:]}"
+            )
         except Exception as error:
             last_error = error
             result = str(error)
@@ -54,7 +71,7 @@ def send_command_sequence(
             time.sleep(retry_delay)
     if last_error is not None:
         raise last_error
-    return Result(host=task.host, result=result, changed=True)
+    raise RuntimeError(f"Configuration failed on {task.host.name} without an error message")
 
 
 def configure_device(task: Task) -> MultiResult:
@@ -73,6 +90,7 @@ def configure_device(task: Task) -> MultiResult:
             commands=[
                 *deployment.get("enter_commands", []),
                 *config_commands,
+                *deployment.get("commit_commands", []),
             ],
             error_patterns=deployment.get("error_patterns", []),
             read_timeout=deployment.get("read_timeout", 120),
@@ -110,6 +128,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    reset_ospf_overrides()
     NORNIR_LOG.parent.mkdir(parents=True, exist_ok=True)
     NORNIR_LOG.write_text("")
     os.environ["NORNIR_LOGGING_LOG_FILE"] = str(NORNIR_LOG)

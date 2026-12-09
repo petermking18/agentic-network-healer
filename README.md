@@ -69,4 +69,15 @@ After network and services are running:
    python -m scripts.scenarios.induce_config_drift
    ```
 
-2. TODO
+2. Link degradation and automatic recovery:
+   Sets a loss and delay on a specified node interface. The ICMP collector should notice the degradation and the controller should use OSPF costs to route traffic around the impaired link.
+
+   ```bash
+   python -m scripts.scenarios.induce_link_degradation --node R2 --interface e1-2
+   ```
+
+   The impairment can be removed with the `--clear` option.
+
+   ```bash
+   python -m scripts.scenarios.induce_link_degradation --node R2 --interface e1-2 --clear
+   ```

@@ -5,17 +5,19 @@ from pathlib import Path
 
 
 TOPOLOGY = Path(__file__).resolve().parents[2] / "network" / "topology.clab.yml"
-DEVICE = "R2"
-INTERFACE = "e1-2"
 PACKET_LOSS = "30"
 DELAY = "100ms"
 
 
 def main() -> int:
-    """Apply or clear a Containerlab impairment on the R2-R3 link."""
+    """Apply or clear a Containerlab impairment on a selected link."""
     parser = argparse.ArgumentParser(
-        description="Apply link degradation on R2-R3, or clear it with --clear."
+        description="Apply link degradation to a selected Containerlab interface."
     )
+    parser.add_argument("--node", required=True, help="Containerlab node to impair")
+    parser.add_argument("--interface", required=True, help="Node interface to impair")
+    parser.add_argument("--loss", default=PACKET_LOSS, help="Packet loss percentage")
+    parser.add_argument("--delay", default=DELAY, help="Added delay")
     parser.add_argument(
         "--clear", action="store_true", help="Remove the link impairment."
     )
@@ -30,12 +32,12 @@ def main() -> int:
         "--topo",
         str(TOPOLOGY),
         "--node",
-        DEVICE,
+        args.node,
         "--interface",
-        INTERFACE,
+        args.interface,
     ]
     if not args.clear:
-        command.extend(("--loss", PACKET_LOSS, "--delay", DELAY))
+        command.extend(("--loss", args.loss, "--delay", args.delay))
 
     try:
         subprocess.run(command, check=True)
@@ -47,9 +49,9 @@ def main() -> int:
         return 1
 
     if not args.clear:
-        print(f"Applied {PACKET_LOSS}% loss and {DELAY} delay to {DEVICE} {INTERFACE}.")
+        print(f"Applied {args.loss}% loss and {args.delay} delay to {args.node} {args.interface}.")
     else:
-        print(f"Cleared link impairment on {DEVICE} {INTERFACE}.")
+        print(f"Cleared link impairment on {args.node} {args.interface}.")
     return 0
 
 

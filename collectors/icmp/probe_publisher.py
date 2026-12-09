@@ -11,7 +11,7 @@ from typing import Any
 import nats
 import yaml
 
-from .probe import run_host_ping_probe
+from shared.probes import run_host_ping_probe
 
 
 DEFAULT_PROBE_PAIRS = (

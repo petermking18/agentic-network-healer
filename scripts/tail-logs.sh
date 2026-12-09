@@ -52,12 +52,12 @@ follow_command() {
 	printf 'bash %q --follow %q' "$SCRIPT_PATH" "$1"
 }
 
-services=(collector-gnmic controller broker collector-config collector-icmp)
+services=(collector-config collector-icmp broker controller)
 tmux new-session -d -s "$SESSION" "$(follow_command "${services[0]}")"
 pane_ids=("$(tmux display-message -p -t "$SESSION:0.0" '#{pane_id}')")
 
 for service in "${services[@]:1}"; do
-	pane_id="$(tmux split-window -v -P -F '#{pane_id}' -t "${pane_ids[0]}" \
+	pane_id="$(tmux split-window -v -P -F '#{pane_id}' -t "${pane_ids[-1]}" \
 		"$(follow_command "$service")")"
 	pane_ids+=("$pane_id")
 done

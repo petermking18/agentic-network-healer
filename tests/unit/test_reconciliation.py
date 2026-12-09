@@ -268,12 +268,37 @@ def test_srlinux_desired_config_leaves_commit_to_adapter():
         "ospf_area": "0.0.0.0",
         "interfaces": {"eth2": {"ip": "10.0.23.1/30", "ospf_cost": 10}},
     }
-    host = SimpleNamespace(data=host_data, get=host_data.get)
+    host = SimpleNamespace(name="R2", data=host_data, get=host_data.get)
     task = cast(Task, SimpleNamespace(host=host))
 
     rendered = render_desired(task).result
 
     assert "commit now" not in rendered.splitlines()
+
+
+def test_reconciliation_renders_active_ospf_override(tmp_path, monkeypatch):
+    """Compare a temporary steering cost against its resolved desired state."""
+    from shared.ospf_overrides import save_ospf_overrides
+
+    override_path = tmp_path / "overrides.json"
+    save_ospf_overrides(
+        {"R2": {"eth2": {"baseline_cost": 10, "cost": 1000, "status": "active"}}},
+        override_path,
+    )
+    monkeypatch.setenv("OSPF_OVERRIDES_FILE", str(override_path))
+    host_data = {
+        "role": "router",
+        "template_prefix": "srlinux",
+        "router_id": "2.2.2.2",
+        "ospf_area": "0.0.0.0",
+        "interfaces": {"eth2": {"ip": "10.0.23.1/30", "ospf_cost": 10}},
+    }
+    host = SimpleNamespace(name="R2", data=host_data, get=host_data.get)
+
+    rendered = render_desired(cast(Task, SimpleNamespace(host=host))).result
+
+    assert "interface ethernet-1/2.0 metric 1000" in rendered
+    assert host_data["interfaces"]["eth2"]["ospf_cost"] == 10
 
 
 @pytest.mark.parametrize("interface,cost", [("eth1", 1000), ("eth2", 0), ("eth2", 65536)])
@@ -301,7 +326,7 @@ interface Ethernet2
 exit
 """
 
-    assert eos_missing_lines(rendered, running) == ["ip ospf cost 10"]
+    assert eos_missing_lines(rendered, running) == ["interface ethernet2: ip ospf cost 10"]
 
 
 def test_eos_missing_lines_ignores_interface_context():
@@ -324,7 +349,7 @@ def test_eos_missing_lines_distinguishes_cost_values():
     rendered = "interface Ethernet2\n ip ospf cost 10\nexit"
     running = "interface Ethernet2\n ip ospf cost 100\n!"
 
-    assert eos_missing_lines(rendered, running) == ["ip ospf cost 10"]
+    assert eos_missing_lines(rendered, running) == ["interface ethernet2: ip ospf cost 10"]
 
 
 def test_eos_missing_lines_ignores_implicit_switchport_mode():
@@ -376,3 +401,31 @@ network-instance default {
 """
 
     assert srl_missing_lines(rendered, running) == [rendered]
+
+
+def test_transition_suppression_is_limited_to_selected_srl_interface_cost():
+    """Keep unrelated SR Linux OSPF-cost drift visible during one cost transition."""
+    rendered = """
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/2.0 metric 1000
+set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20
+"""
+
+    assert srl_missing_lines(rendered, "", {"eth2"}) == [
+        "set / network-instance default protocols ospf instance main area 0.0.0.0 interface ethernet-1/3.0 metric 20"
+    ]
+
+
+def test_transition_suppression_is_limited_to_selected_eos_interface_cost():
+    """Keep unrelated EOS OSPF-cost drift visible during one cost transition."""
+    rendered = """
+interface Ethernet2
+ ip ospf cost 1000
+exit
+interface Ethernet3
+ ip ospf cost 20
+exit
+"""
+
+    assert eos_missing_lines(rendered, "", {"eth2"}) == [
+        "interface ethernet3: ip ospf cost 20"
+    ]

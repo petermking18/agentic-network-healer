@@ -27,10 +27,12 @@ services:
       broker:
         condition: service_healthy
     restart: unless-stopped
+    profiles: ["disabled"] # not using at the moment
 
   collector-icmp:
     build:
-      context: ./collectors/icmp
+      context: .
+      dockerfile: collectors/icmp/Dockerfile
     network_mode: host
     environment:
       NATS_URL: nats://127.0.0.1:4222
@@ -54,9 +56,12 @@ services:
     network_mode: host
     volumes:
       - ./network:/app/network:ro
+      - ./shared:/app/shared:ro
+      - ./state:/app/state
     environment:
       NATS_URL: nats://127.0.0.1:4222
       NETWORK_DIR: /app/network
+      OSPF_OVERRIDES_FILE: /app/state/ospf-cost-overrides.json
       CONFIG_POLL_INTERVAL: ${CONFIG_POLL_INTERVAL:-15}
       CONFIG_DEVICES: ${CONFIG_DEVICES:-}
     depends_on:
@@ -71,11 +76,14 @@ services:
     network_mode: host
     volumes:
       - ./network:/app/network:ro
+      - ./shared:/app/shared:ro
+      - ./state:/app/state
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AGENT_MODEL: ${AGENT_MODEL:-openai:gpt-4o-mini}
       NATS_URL: nats://127.0.0.1:4222
       CONTROLLER_LOG_NO_ACTION_DECISIONS: ${CONTROLLER_LOG_NO_ACTION_DECISIONS:-false}
+      OSPF_OVERRIDES_FILE: /app/state/ospf-cost-overrides.json
     depends_on:
       broker:
         condition: service_healthy

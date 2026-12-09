@@ -64,8 +64,8 @@ class Gatekeeper:
         self.recovery_samples = recovery_samples
         self.clock = clock
 
-        self._last_alert: dict[tuple[str, str, str, str], float] = {}
-        """Most recent alert time for each signal key."""
+        self._last_alert: dict[tuple[str, ...], float] = {}
+        """Most recent alert time for each incident key."""
 
         self._active: set[tuple[str, str, str, str]] = set()
         """Signal keys currently in an anomalous state."""
@@ -110,9 +110,14 @@ class Gatekeeper:
         self._active.add(key)
         self._healthy_samples.pop(key, None)
         now = self.clock()
-        last_alert = self._last_alert.get(key)
+        alert_key = (
+            (signal.source, signal.device)
+            if signal.source == "probe"
+            else key
+        )
+        last_alert = self._last_alert.get(alert_key)
         if last_alert is not None and now - last_alert < self.cooldown_seconds:
             return GatekeeperDecision("none", "Anomaly suppressed by cooldown", signal)
 
-        self._last_alert[key] = now
+        self._last_alert[alert_key] = now
         return GatekeeperDecision("invoke-agent", "; ".join(reasons), signal)

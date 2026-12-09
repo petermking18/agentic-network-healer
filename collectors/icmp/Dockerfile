@@ -5,10 +5,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt ./
+COPY collectors/icmp/requirements.txt ./
 RUN python -m pip install --no-cache-dir --upgrade pip && \
     python -m pip install --no-cache-dir -r requirements.txt
 
-COPY . ./icmp_collector
+COPY collectors/icmp ./icmp_collector
+COPY shared ./shared
 
 ENTRYPOINT ["python", "-m", "icmp_collector.probe_publisher"]

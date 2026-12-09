@@ -13,6 +13,32 @@ from .poller import collect_config_events, create_nornir
 logger = logging.getLogger(__name__)
 
 
+def confirm_config_drift(
+    events: list[dict[str, str]],
+    pending_drift: dict[str, str],
+) -> list[dict[str, str]]:
+    """Publish drift only after the same difference appears in consecutive polls."""
+    confirmed: list[dict[str, str]] = []
+    for event in events:
+        device = event["device"]
+        if event["status"] == "drift":
+            drift = "\n".join(sorted(event.get("config_drift", "").splitlines()))
+            if pending_drift.get(device) == drift:
+                confirmed.append(event)
+            else:
+                pending_drift[device] = drift
+                logger.info(
+                    "config device=%s status=drift_pending confirmation=1/2 drift=%s",
+                    device,
+                    drift,
+                )
+            continue
+
+        pending_drift.pop(device, None)
+        confirmed.append(event)
+    return confirmed
+
+
 def parse_devices(value: str) -> list[str] | None:
     """Parse an optional comma-separated device allowlist."""
     devices = [device.strip() for device in value.split(",") if device.strip()]
@@ -31,6 +57,7 @@ async def run_publisher() -> None:
         interval,
         len(devices) if devices is not None else "all",
     )
+    pending_drift: dict[str, str] = {}
     try:
         broker = await nats.connect(nats_url)
     except Exception:
@@ -39,7 +66,9 @@ async def run_publisher() -> None:
     try:
         logger.info("connected to NATS url=%s", nats_url)
         while True:
-            for event in collect_config_events(nr, devices):
+            observed_events = collect_config_events(nr, devices)
+            events = confirm_config_drift(observed_events, pending_drift)
+            for event in events:
                 try:
                     await broker.publish("telemetry.config", json.dumps(event).encode("utf-8"))
                 except Exception:
@@ -50,10 +79,10 @@ async def run_publisher() -> None:
                     raise
                 log = logger.error if event["status"] == "error" else logger.info
                 log(
-                    "config device=%s status=%s drift=%s error=%s",
+                    "config device=%s status=%s drift=%r error=%s",
                     event["device"],
                     event["status"],
-                    bool(event.get("config_drift")),
+                    event.get("config_drift", "-"),
                     event.get("error", "-"),
                 )
             await broker.flush()
